@@ -61,7 +61,7 @@ def make_release_root(
     changelog: str = CHANGELOG,
 ) -> Path:
     (tmp_path / "pyproject.toml").write_text(
-        f'[project]\nname = "gist-api"\nversion = "{project_version}"\n',
+        f'[project]\nname = "gist-sdk"\nversion = "{project_version}"\n',
         encoding="utf-8",
     )
     package = tmp_path / "src" / "gist_api"
@@ -77,7 +77,7 @@ def make_release_root(
 def metadata(version: str, dependencies: list[str] | None = None) -> str:
     lines = [
         "Metadata-Version: 2.5",
-        "Name: gist-api",
+        "Name: gist-sdk",
         f"Version: {version}",
         "Requires-Python: >=3.10",
     ]
@@ -87,7 +87,7 @@ def metadata(version: str, dependencies: list[str] | None = None) -> str:
 
 
 def wheel_entries(version: str = "1.0.0", dependencies: list[str] | None = None) -> dict[str, str]:
-    dist_info = f"gist_api-{version}.dist-info"
+    dist_info = f"gist_sdk-{version}.dist-info"
     return {
         "gist_api/__init__.py": '"""Gist API."""\n',
         "gist_api/py.typed": "",
@@ -100,11 +100,11 @@ def wheel_entries(version: str = "1.0.0", dependencies: list[str] | None = None)
 
 
 def sdist_entries(version: str = "1.0.0", dependencies: list[str] | None = None) -> dict[str, str]:
-    prefix = f"gist_api-{version}"
+    prefix = f"gist_sdk-{version}"
     return {
-        f"{prefix}/pyproject.toml": '[project]\nname = "gist-api"\nversion = "1.0.0"\n',
+        f"{prefix}/pyproject.toml": '[project]\nname = "gist-sdk"\nversion = "1.0.0"\n',
         f"{prefix}/PKG-INFO": metadata(version, dependencies),
-        f"{prefix}/README.md": "# gist-api\n",
+        f"{prefix}/README.md": "# gist-sdk\n",
         f"{prefix}/CHANGELOG.md": CHANGELOG,
         f"{prefix}/LICENSE": "MIT License\n",
         f"{prefix}/src/gist_api/__init__.py": '"""Gist API."""\n',
@@ -137,8 +137,8 @@ def make_dist(
     dist = tmp_path / "dist"
     dist.mkdir(parents=True)
     (dist / ".gitignore").write_text("*\n", encoding="utf-8")
-    write_wheel(dist / f"gist_api-{version}-py3-none-any.whl", wheel or wheel_entries(version))
-    write_sdist(dist / f"gist_api-{version}.tar.gz", sdist or sdist_entries(version))
+    write_wheel(dist / f"gist_sdk-{version}-py3-none-any.whl", wheel or wheel_entries(version))
+    write_sdist(dist / f"gist_sdk-{version}.tar.gz", sdist or sdist_entries(version))
     return dist
 
 
@@ -270,8 +270,8 @@ def test_inspect_distributions_accepts_allowlisted_wheel_and_sdist(tmp_path: Pat
     checked = release.inspect_distributions(dist, ROOT)
 
     assert {Path(path).name for path in checked} == {
-        "gist_api-1.0.0-py3-none-any.whl",
-        "gist_api-1.0.0.tar.gz",
+        "gist_sdk-1.0.0-py3-none-any.whl",
+        "gist_sdk-1.0.0.tar.gz",
     }
 
 
@@ -281,10 +281,10 @@ def test_inspect_distributions_accepts_allowlisted_wheel_and_sdist(tmp_path: Pat
         ("tests/test_readme.py", "wheel"),
         ("gist_api/__pycache__/client.cpython-314.pyc", "wheel"),
         (".env", "sdist"),
-        ("gist_api-1.0.0/scripts/smoke.py", "sdist"),
-        ("gist_api-1.0.0/tests/test_release.py", "sdist"),
-        ("gist_api-1.0.0/.gitignore", "sdist"),
-        ("gist_api-1.0.0/uv.lock", "sdist"),
+        ("gist_sdk-1.0.0/scripts/smoke.py", "sdist"),
+        ("gist_sdk-1.0.0/tests/test_release.py", "sdist"),
+        ("gist_sdk-1.0.0/.gitignore", "sdist"),
+        ("gist_sdk-1.0.0/uv.lock", "sdist"),
     ],
 )
 def test_inspect_distributions_rejects_unexpected_entries(
@@ -313,7 +313,7 @@ def test_inspect_distributions_requires_py_typed_and_only_httpx_dependency(tmp_p
         release.inspect_distributions(make_dist(tmp_path / "missing", wheel=missing_py_typed), ROOT)
 
     extra_dependency = sdist_entries()
-    extra_dependency["gist_api-1.0.0/PKG-INFO"] = metadata("1.0.0", ["httpx>=0.27", "requests>=2"])
+    extra_dependency["gist_sdk-1.0.0/PKG-INFO"] = metadata("1.0.0", ["httpx>=0.27", "requests>=2"])
     with pytest.raises(release.ReleaseError, match="httpx"):
         release.inspect_distributions(make_dist(tmp_path / "extra", sdist=extra_dependency), ROOT)
 
@@ -336,7 +336,7 @@ def test_inspect_distributions_cli_fails_on_invalid_archive(
 def test_pyproject_distribution_metadata_and_allowlists() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
-    assert 'name = "gist-api"' in text
+    assert 'name = "gist-sdk"' in text
     assert 'version = "1.0.0"' in text
     assert 'readme = "README.md"' in text
     assert 'requires-python = ">=3.10"' in text
@@ -398,4 +398,4 @@ def test_release_job_has_repository_without_checkout():
     assert "GH_REPO: ${{ github.repository }}" in job
     assert "--verify-tag" in job
     for workflow in (CI_WORKFLOW, RELEASE_WORKFLOW):
-        assert 'gist_api.__version__ == version("gist-api")' in workflow.read_text()
+        assert 'gist_api.__version__ == version("gist-sdk")' in workflow.read_text()

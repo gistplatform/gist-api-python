@@ -126,7 +126,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
     lowered = text.lower()
 
     required_phrases = (
-        "pip install gist-api",
+        "pip install gist-sdk",
         "import gist_api",
         "gist-api-python/1.0.0",
         "httpx",

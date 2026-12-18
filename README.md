@@ -1,19 +1,19 @@
-# gist-api
+# gist-sdk
 
 The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, news, file uploads and ecommerce.
 
-Install `gist-api` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
+Install `gist-sdk` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
 
 ## Installation
 
 ```sh
-pip install gist-api
+pip install gist-sdk
 ```
 
 Or with uv:
 
 ```sh
-uv add gist-api
+uv add gist-sdk
 ```
 
 Requires Python 3.10 or later.
@@ -833,7 +833,7 @@ Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for
 
 The `.github/workflows/release.yml` workflow runs the offline release guard (`scripts/release.py check --tag "$GITHUB_REF_NAME" --notes-file notes.md`), which checks the exact tag against both the package and source versions and the dated changelog, and extracts only the matching changelog notes. It then runs the locked test matrix, Ruff lint and format checks, `mypy --strict src`, standalone parity and pytest on Python 3.10, 3.14 and 3.15, builds the wheel and source archive, inspects their allowlisted contents (library files, `py.typed`, README, CHANGELOG, LICENSE and required distribution metadata only; no scripts, tests, caches, secrets or workspace files), and installs the wheel in a clean environment to confirm the package version and the public clients and page types. The publish job uploads the checked artifacts to PyPI using trusted publishing (OIDC, no API key) with least privilege, and the final job creates the GitHub release from the extracted notes.
 
-One-time setup: on PyPI add a trusted publisher for the `gist-api` package with repository `gistplatform/gist-api-python`, workflow `release.yml`, and no environment. Local guard checks and offline release tests:
+One-time setup: on PyPI add a trusted publisher for the `gist-sdk` package with repository `gistplatform/gist-api-python`, workflow `release.yml`, and no environment. Local guard checks and offline release tests:
 
 ```sh
 uv run python scripts/release.py check --tag v1.0.0
