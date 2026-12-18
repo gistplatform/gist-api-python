@@ -10,13 +10,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List, ServerError
-from gist_api.resources.conversations import AsyncConversations, Conversations
 
 
 @pytest.fixture
 def conversations(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Conversations if mode == "sync" else AsyncConversations)(client._transport)
+    return make_client(access_token="tok").conversations
 
 
 def _json_body(route: respx.Route) -> Any:

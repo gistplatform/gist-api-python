@@ -9,13 +9,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List, NotFoundError, UnprocessableEntityError
-from gist_api.resources.contacts import AsyncContacts, Contacts
 
 
 @pytest.fixture
 def contacts(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Contacts if mode == "sync" else AsyncContacts)(client._transport)
+    return make_client(access_token="tok").contacts
 
 
 def _json_body(route: respx.Route) -> Any:
@@ -434,7 +432,7 @@ def test_contacts_batch_create_rejects_non_array_contacts_before_io(
     contacts: Any,
     respx_mock: respx.MockRouter,
 ) -> None:
-    with pytest.raises(ValueError, match="^contacts must be an array$"):
+    with pytest.raises(TypeError, match="^contacts must be an array$"):
         run(contacts.batch_create(contacts="x"))
 
     assert len(respx_mock.calls) == 0
@@ -627,3 +625,13 @@ def test_contacts_remove_company_rejects_invalid_company_id(
         run(contacts.remove_company(5, "."))
 
     assert len(respx_mock.calls) == 0
+
+
+def test_lookup_types_and_positional_ids(contacts, run, respx_mock):
+    with pytest.raises(TypeError):
+        run(contacts.delete_by(email=["a@example.com"]))
+    with pytest.raises(TypeError):
+        run(contacts.find_by(user_id=True))
+    with pytest.raises(TypeError):
+        run(contacts.find(id=1))
+    assert not respx_mock.calls

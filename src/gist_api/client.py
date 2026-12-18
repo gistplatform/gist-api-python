@@ -7,6 +7,8 @@ from ._validation import DEFAULT_BASE_URL
 from .resources.campaigns import AsyncCampaigns, Campaigns
 from .resources.companies import AsyncCompanies, Companies
 from .resources.company_properties import AsyncCompanyProperties, CompanyProperties
+from .resources.contacts import AsyncContacts, Contacts
+from .resources.conversations import AsyncConversations, Conversations
 from .resources.deals import AsyncDeals, Deals
 from .resources.ecommerce import AsyncEcommerce, Ecommerce
 from .resources.events import AsyncEvents, Events
@@ -50,6 +52,8 @@ class Client:
             uniform=uniform,
         )
         self.teams = Teams(self._transport)
+        self.conversations = Conversations(self._transport)
+        self.contacts = Contacts(self._transport)
         self.ecommerce = Ecommerce(self._transport)
         self.teammates = Teammates(self._transport)
         self.subscription_types = SubscriptionTypes(self._transport)
@@ -117,6 +121,8 @@ class AsyncClient:
             uniform=uniform,
         )
         self.teams = AsyncTeams(self._transport)
+        self.conversations = AsyncConversations(self._transport)
+        self.contacts = AsyncContacts(self._transport)
         self.ecommerce = AsyncEcommerce(self._transport)
         self.teammates = AsyncTeammates(self._transport)
         self.subscription_types = AsyncSubscriptionTypes(self._transport)

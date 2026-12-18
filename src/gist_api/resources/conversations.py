@@ -7,8 +7,10 @@ from ..helpers import merge_attributes, merge_forced, path, require_id
 from ..list import AsyncList, List
 from .base import AsyncBaseResource, BaseResource
 
+_Filters = list[dict[str, Any]]
 
-def _search_body(filter_query: Any) -> dict[str, Any]:
+
+def _search_body(filter_query: _Filters | None) -> dict[str, Any]:
     return {"filter_query": [] if filter_query is None else filter_query}
 
 
@@ -16,7 +18,7 @@ class Conversations(BaseResource):
     def list(self, **params: Any) -> List:
         return self._list("/conversations", "conversations", query=params)
 
-    def search(self, filter_query: Any = None, **params: Any) -> List:
+    def search(self, filter_query: _Filters | None = None, **params: Any) -> List:
         return self._list(
             "/conversations/search",
             "conversations",
@@ -25,7 +27,7 @@ class Conversations(BaseResource):
             body=_search_body(filter_query),
         )
 
-    def find(self, id: object) -> dict[str, Any]:
+    def find(self, id: str | int, /) -> dict[str, Any]:
         return cast(
             dict[str, Any],
             self._get(path("conversations", require_id(id)), envelope="conversation"),
@@ -43,7 +45,7 @@ class Conversations(BaseResource):
 
     def update(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -59,7 +61,7 @@ class Conversations(BaseResource):
             ),
         )
 
-    def delete(self, id: object) -> dict[str, Any]:
+    def delete(self, id: str | int, /) -> dict[str, Any]:
         return cast(
             dict[str, Any],
             self._delete(
@@ -68,7 +70,7 @@ class Conversations(BaseResource):
             ),
         )
 
-    def messages(self, id: object, **params: Any) -> List:
+    def messages(self, id: str | int, /, **params: Any) -> List:
         conversation = require_id(id)
         return self._list(
             path("conversations", conversation, "messages"),
@@ -78,7 +80,7 @@ class Conversations(BaseResource):
 
     def reply(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -96,7 +98,7 @@ class Conversations(BaseResource):
 
     def assign(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -114,7 +116,7 @@ class Conversations(BaseResource):
 
     def unassign(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -135,7 +137,7 @@ class Conversations(BaseResource):
 
     def prioritize(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -174,7 +176,7 @@ class Conversations(BaseResource):
 
     def tag(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -191,7 +193,7 @@ class Conversations(BaseResource):
 
     def untag(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -211,7 +213,7 @@ class AsyncConversations(AsyncBaseResource):
     async def list(self, **params: Any) -> AsyncList:
         return await self._list("/conversations", "conversations", query=params)
 
-    async def search(self, filter_query: Any = None, **params: Any) -> AsyncList:
+    async def search(self, filter_query: _Filters | None = None, **params: Any) -> AsyncList:
         return await self._list(
             "/conversations/search",
             "conversations",
@@ -220,7 +222,7 @@ class AsyncConversations(AsyncBaseResource):
             body=_search_body(filter_query),
         )
 
-    async def find(self, id: object) -> dict[str, Any]:
+    async def find(self, id: str | int, /) -> dict[str, Any]:
         return cast(
             dict[str, Any],
             await self._get(path("conversations", require_id(id)), envelope="conversation"),
@@ -240,7 +242,7 @@ class AsyncConversations(AsyncBaseResource):
 
     async def update(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -256,7 +258,7 @@ class AsyncConversations(AsyncBaseResource):
             ),
         )
 
-    async def delete(self, id: object) -> dict[str, Any]:
+    async def delete(self, id: str | int, /) -> dict[str, Any]:
         return cast(
             dict[str, Any],
             await self._delete(
@@ -265,7 +267,7 @@ class AsyncConversations(AsyncBaseResource):
             ),
         )
 
-    async def messages(self, id: object, **params: Any) -> AsyncList:
+    async def messages(self, id: str | int, /, **params: Any) -> AsyncList:
         conversation = require_id(id)
         return await self._list(
             path("conversations", conversation, "messages"),
@@ -275,7 +277,7 @@ class AsyncConversations(AsyncBaseResource):
 
     async def reply(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -293,7 +295,7 @@ class AsyncConversations(AsyncBaseResource):
 
     async def assign(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -311,7 +313,7 @@ class AsyncConversations(AsyncBaseResource):
 
     async def unassign(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -332,7 +334,7 @@ class AsyncConversations(AsyncBaseResource):
 
     async def prioritize(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -377,7 +379,7 @@ class AsyncConversations(AsyncBaseResource):
 
     async def tag(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
@@ -394,7 +396,7 @@ class AsyncConversations(AsyncBaseResource):
 
     async def untag(
         self,
-        id: object,
+        id: str | int,
         attrs: Mapping[str, Any] | None = None,
         /,
         **kwargs: Any,
