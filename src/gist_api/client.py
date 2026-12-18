@@ -4,6 +4,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from ._validation import DEFAULT_BASE_URL
+from .resources.companies import AsyncCompanies, Companies
+from .resources.company_properties import AsyncCompanyProperties, CompanyProperties
+from .resources.deals import AsyncDeals, Deals
+from .resources.notes import AsyncNotes, Notes
+from .resources.pipelines import AsyncPipelines, Pipelines
+from .resources.stages import AsyncStages, Stages
 from .resources.teams import AsyncTeams, Teams
 from .transport import AsyncTransport, Transport
 
@@ -36,6 +42,13 @@ class Client:
             uniform=uniform,
         )
         self.teams = Teams(self._transport)
+        self.deals = Deals(self._transport)
+        self.stages = Stages(self._transport)
+        self.pipelines = Pipelines(self._transport)
+        self.contact_notes = Notes(self._transport, "contacts")
+        self.company_notes = Notes(self._transport, "companies")
+        self.company_properties = CompanyProperties(self._transport)
+        self.companies = Companies(self._transport)
 
     @property
     def base_url(self) -> str:
@@ -88,6 +101,13 @@ class AsyncClient:
             uniform=uniform,
         )
         self.teams = AsyncTeams(self._transport)
+        self.deals = AsyncDeals(self._transport)
+        self.stages = AsyncStages(self._transport)
+        self.pipelines = AsyncPipelines(self._transport)
+        self.contact_notes = AsyncNotes(self._transport, "contacts")
+        self.company_notes = AsyncNotes(self._transport, "companies")
+        self.company_properties = AsyncCompanyProperties(self._transport)
+        self.companies = AsyncCompanies(self._transport)
 
     @property
     def base_url(self) -> str:

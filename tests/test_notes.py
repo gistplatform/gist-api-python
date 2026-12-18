@@ -14,16 +14,12 @@ from gist_api.resources.notes import AsyncNotes, Notes
 
 @pytest.fixture
 def contact_notes(mode: str, make_client: Callable[..., Any]) -> Notes | AsyncNotes:
-    client = make_client(access_token="tok")
-    cls = Notes if mode == "sync" else AsyncNotes
-    return cls(client._transport, "contacts")
+    return make_client(access_token="tok").contact_notes
 
 
 @pytest.fixture
 def company_notes(mode: str, make_client: Callable[..., Any]) -> Notes | AsyncNotes:
-    client = make_client(access_token="tok")
-    cls = Notes if mode == "sync" else AsyncNotes
-    return cls(client._transport, "companies")
+    return make_client(access_token="tok").company_notes
 
 
 @pytest.mark.case("RES-233")

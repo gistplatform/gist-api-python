@@ -14,9 +14,7 @@ from gist_api.resources.deals import AsyncDeals, Deals
 
 @pytest.fixture
 def deals(mode: str, make_client: Callable[..., Any]) -> Deals | AsyncDeals:
-    client = make_client(access_token="tok")
-    cls = Deals if mode == "sync" else AsyncDeals
-    return cls(client._transport)
+    return make_client(access_token="tok").deals
 
 
 @pytest.mark.case("RES-135")

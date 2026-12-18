@@ -14,9 +14,7 @@ from gist_api.resources.pipelines import AsyncPipelines, Pipelines
 
 @pytest.fixture
 def pipelines(mode: str, make_client: Callable[..., Any]) -> Pipelines | AsyncPipelines:
-    client = make_client(access_token="tok")
-    cls = Pipelines if mode == "sync" else AsyncPipelines
-    return cls(client._transport)
+    return make_client(access_token="tok").pipelines
 
 
 @pytest.mark.case("RES-247")

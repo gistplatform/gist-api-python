@@ -16,9 +16,7 @@ from gist_api.resources.company_properties import AsyncCompanyProperties, Compan
 def company_properties(
     mode: str, make_client: Callable[..., Any]
 ) -> CompanyProperties | AsyncCompanyProperties:
-    client = make_client(access_token="tok")
-    cls = CompanyProperties if mode == "sync" else AsyncCompanyProperties
-    return cls(client._transport)
+    return make_client(access_token="tok").company_properties
 
 
 @pytest.mark.case("RES-064")

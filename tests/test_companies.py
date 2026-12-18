@@ -14,9 +14,7 @@ from gist_api.resources.companies import AsyncCompanies, Companies
 
 @pytest.fixture
 def companies(mode: str, make_client: Callable[..., Any]) -> Companies | AsyncCompanies:
-    client = make_client(access_token="tok")
-    cls = Companies if mode == "sync" else AsyncCompanies
-    return cls(client._transport)
+    return make_client(access_token="tok").companies
 
 
 @pytest.mark.case("RES-045")

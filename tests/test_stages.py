@@ -14,9 +14,7 @@ from gist_api.resources.stages import AsyncStages, Stages
 
 @pytest.fixture
 def stages(mode: str, make_client: Callable[..., Any]) -> Stages | AsyncStages:
-    client = make_client(access_token="tok")
-    cls = Stages if mode == "sync" else AsyncStages
-    return cls(client._transport)
+    return make_client(access_token="tok").stages
 
 
 @pytest.mark.case("RES-261")
