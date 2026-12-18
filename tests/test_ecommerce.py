@@ -14,8 +14,7 @@ from gist_api.resources.ecommerce import AsyncEcommerce, Ecommerce
 
 @pytest.fixture
 def ecommerce(mode: str, make_client: Callable[..., Any]) -> Ecommerce | AsyncEcommerce:
-    client = make_client(access_token="tok")
-    return (Ecommerce if mode == "sync" else AsyncEcommerce)(client._transport)
+    return make_client(access_token="tok").ecommerce
 
 
 def _expect_invalid(
@@ -34,17 +33,17 @@ def _assert_json_body(call: Any, expected: bytes) -> None:
     assert request.headers["content-type"] == "application/json"
 
 
-def _assert_errors_body(route: Any) -> None:
-    assert len(route.calls) == 1
-
-
+@pytest.mark.case("CORE-022")
 def test_ecommerce_namespace_builds_each_reader_once(
+    mode: str,
     ecommerce: Ecommerce | AsyncEcommerce,
 ) -> None:
     names = ("stores", "customers", "orders", "products", "variants", "categories", "carts")
     for name in names:
         reader = getattr(ecommerce, name)
         assert reader is getattr(ecommerce, name)
+        prefix = "AsyncEcommerce" if mode == "async" else "Ecommerce"
+        assert type(reader).__name__ == prefix + name.title()
     assert repr(ecommerce) == f"<{type(ecommerce).__name__}>"
 
 
@@ -106,7 +105,7 @@ def test_stores_find_rejects_null_and_dot_store_id(
             (lambda: ecommerce.stores.find("."), "store_id is invalid"),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-151")
@@ -179,7 +178,7 @@ def test_stores_create_raises_on_200_errors_body(
     with pytest.raises(UnprocessableEntityError):
         run(ecommerce.stores.create(name="Shop"))
 
-    _assert_errors_body(route)
+    assert len(route.calls) == 1
 
 
 @pytest.mark.case("RES-154")
@@ -220,7 +219,7 @@ def test_stores_update_rejects_null_and_dot_store_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-156")
@@ -286,7 +285,7 @@ def test_customers_find_rejects_null_and_dot_store_id(
             (lambda: ecommerce.customers.find(".", 2), "store_id is invalid"),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-159")
@@ -303,7 +302,7 @@ def test_customers_find_rejects_null_and_dot_id(
             (lambda: ecommerce.customers.find(1, "."), "id is invalid"),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-160")
@@ -388,7 +387,7 @@ def test_customers_create_rejects_null_and_dot_store_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-164")
@@ -405,7 +404,7 @@ def test_customers_create_raises_on_200_errors_body(
     with pytest.raises(UnprocessableEntityError):
         run(ecommerce.customers.create(1, email_address="a@example.com"))
 
-    _assert_errors_body(route)
+    assert len(route.calls) == 1
 
 
 @pytest.mark.case("RES-165")
@@ -462,7 +461,7 @@ def test_customers_update_rejects_null_and_dot_store_id_or_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-167")
@@ -503,7 +502,7 @@ def test_orders_create_rejects_null_and_dot_store_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-169")
@@ -520,7 +519,7 @@ def test_orders_create_raises_on_200_errors_body(
     with pytest.raises(UnprocessableEntityError):
         run(ecommerce.orders.create(1, number="1001"))
 
-    _assert_errors_body(route)
+    assert len(route.calls) == 1
 
 
 @pytest.mark.case("RES-170")
@@ -569,7 +568,7 @@ def test_orders_update_rejects_null_and_dot_store_id_or_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-172")
@@ -632,7 +631,7 @@ def test_products_find_rejects_null_and_dot_store_id_or_id(
             (lambda: ecommerce.products.find(1, "."), "id is invalid"),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-175")
@@ -691,7 +690,7 @@ def test_products_create_rejects_null_and_dot_store_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-178")
@@ -708,7 +707,7 @@ def test_products_create_raises_on_200_errors_body(
     with pytest.raises(UnprocessableEntityError):
         run(ecommerce.products.create(1, title="Widget"))
 
-    _assert_errors_body(route)
+    assert len(route.calls) == 1
 
 
 @pytest.mark.case("RES-179")
@@ -757,7 +756,7 @@ def test_products_update_rejects_null_and_dot_store_id_or_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-181")
@@ -798,7 +797,7 @@ def test_variants_find_rejects_null_and_dot_store_product_or_id(
             (lambda: ecommerce.variants.find(1, 2, "."), "id is invalid"),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-183")
@@ -871,7 +870,7 @@ def test_variants_create_rejects_null_and_dot_store_id_or_product_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-186")
@@ -888,7 +887,7 @@ def test_variants_create_raises_on_200_errors_body(
     with pytest.raises(UnprocessableEntityError):
         run(ecommerce.variants.create(1, 2, sku="SKU-1"))
 
-    _assert_errors_body(route)
+    assert len(route.calls) == 1
 
 
 @pytest.mark.case("RES-187")
@@ -955,7 +954,7 @@ def test_variants_update_rejects_null_and_dot_all_ids(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-189")
@@ -991,7 +990,7 @@ def test_categories_find_rejects_null_and_dot_store_id_or_id(
             (lambda: ecommerce.categories.find(1, "."), "id is invalid"),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-191")
@@ -1050,7 +1049,7 @@ def test_categories_create_rejects_null_and_dot_store_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-194")
@@ -1067,7 +1066,7 @@ def test_categories_create_raises_on_200_errors_body(
     with pytest.raises(UnprocessableEntityError):
         run(ecommerce.categories.create(1, name="Sale"))
 
-    _assert_errors_body(route)
+    assert len(route.calls) == 1
 
 
 @pytest.mark.case("RES-195")
@@ -1118,7 +1117,7 @@ def test_categories_update_rejects_null_and_dot_store_id_or_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-197")
@@ -1176,7 +1175,7 @@ def test_carts_create_rejects_null_and_dot_store_id_or_customer_id(
             ),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-199")
@@ -1237,7 +1236,7 @@ def test_carts_delete_rejects_null_and_dot_store_id_or_customer_id(
             (lambda: ecommerce.carts.delete(1, "."), "customer_id is invalid"),
         ],
     )
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-202")
@@ -1254,4 +1253,4 @@ def test_carts_delete_raises_on_200_errors_body(
     with pytest.raises(UnprocessableEntityError):
         run(ecommerce.carts.delete(1, 2))
 
-    _assert_errors_body(route)
+    assert len(route.calls) == 1

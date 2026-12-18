@@ -8,6 +8,7 @@ from .resources.campaigns import AsyncCampaigns, Campaigns
 from .resources.companies import AsyncCompanies, Companies
 from .resources.company_properties import AsyncCompanyProperties, CompanyProperties
 from .resources.deals import AsyncDeals, Deals
+from .resources.ecommerce import AsyncEcommerce, Ecommerce
 from .resources.events import AsyncEvents, Events
 from .resources.forms import AsyncForms, Forms
 from .resources.notes import AsyncNotes, Notes
@@ -49,6 +50,7 @@ class Client:
             uniform=uniform,
         )
         self.teams = Teams(self._transport)
+        self.ecommerce = Ecommerce(self._transport)
         self.teammates = Teammates(self._transport)
         self.subscription_types = SubscriptionTypes(self._transport)
         self.segments = Segments(self._transport)
@@ -115,6 +117,7 @@ class AsyncClient:
             uniform=uniform,
         )
         self.teams = AsyncTeams(self._transport)
+        self.ecommerce = AsyncEcommerce(self._transport)
         self.teammates = AsyncTeammates(self._transport)
         self.subscription_types = AsyncSubscriptionTypes(self._transport)
         self.segments = AsyncSegments(self._transport)
