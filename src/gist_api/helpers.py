@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
+from ._validation import has_valid_authority, has_valid_percent_escapes
 from .errors import Error
 
 _SAFE_FORM_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789*-._")
@@ -149,6 +150,8 @@ def resolve_pagination_link(base_url: str, link: object) -> str:
             character.isspace() or ord(character) < 0x20 or ord(character) == 0x7F
             for character in link
         )
+        or "\\" in link
+        or not has_valid_percent_escapes(link)
     ):
         raise Error("Invalid pagination link")
 
@@ -160,13 +163,15 @@ def resolve_pagination_link(base_url: str, link: object) -> str:
     scheme = parsed.scheme.lower()
     if scheme and scheme not in ("http", "https"):
         raise Error("Invalid pagination link")
-    if scheme in ("http", "https"):
+    if parsed.netloc:
         try:
-            _ = parsed.port
+            port = parsed.port
         except ValueError:
             raise Error("Invalid pagination link") from None
-        if not parsed.netloc or not parsed.hostname:
+        if not has_valid_authority(parsed.netloc, parsed.hostname, port):
             raise Error("Invalid pagination link")
+    elif scheme in ("http", "https"):
+        raise Error("Invalid pagination link")
 
     path_value = parsed.path
     base_path = urlsplit(base_url).path.rstrip("/")

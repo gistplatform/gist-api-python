@@ -7,8 +7,40 @@ from urllib.parse import urlsplit
 DEFAULT_BASE_URL = "https://api.getgist.com"
 
 _BEARER_PREFIX = re.compile(r"^bearer\s+", re.IGNORECASE)
+_INVALID_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _BASE_URL_ERROR = "base_url must be an http(s) URL"
 _BASE_URL_UNSAFE_ERROR = "base_url must be an http(s) URL without credentials, query or fragment"
+
+
+def has_valid_percent_escapes(value: str) -> bool:
+    return _INVALID_PERCENT_ESCAPE.search(value) is None
+
+
+def has_valid_authority(netloc: str, hostname: str | None, port: int | None) -> bool:
+    if not netloc or not hostname:
+        return False
+    if port is not None and not 0 < port < 65536:
+        return False
+
+    host_port = netloc.rsplit("@", 1)[-1]
+    if host_port.startswith("["):
+        closing = host_port.find("]")
+        if closing == -1:
+            return False
+        remainder = host_port[closing + 1 :]
+        if not remainder:
+            return True
+        if not remainder.startswith(":"):
+            return False
+        port_text = remainder[1:]
+    else:
+        if host_port.endswith(":"):
+            return False
+        if ":" not in host_port:
+            return True
+        _, port_text = host_port.rsplit(":", 1)
+
+    return bool(port_text) and port_text.isascii() and port_text.isdigit()
 
 
 def normalize_token(access_token: object) -> str:
@@ -34,6 +66,8 @@ def normalize_base_url(base_url: object) -> str:
         character.isspace() or ord(character) < 0x20 or ord(character) == 0x7F for character in url
     ):
         raise ValueError(_BASE_URL_ERROR)
+    if "\\" in url or not has_valid_percent_escapes(url):
+        raise ValueError(_BASE_URL_ERROR)
 
     try:
         parsed = urlsplit(url)
@@ -42,11 +76,8 @@ def normalize_base_url(base_url: object) -> str:
     except ValueError:
         raise ValueError(_BASE_URL_ERROR) from None
 
-    if (
-        parsed.scheme.lower() not in ("http", "https")
-        or not parsed.netloc
-        or not hostname
-        or (port is not None and not 0 < port < 65536)
+    if parsed.scheme.lower() not in ("http", "https") or not has_valid_authority(
+        parsed.netloc, hostname, port
     ):
         raise ValueError(_BASE_URL_ERROR)
 

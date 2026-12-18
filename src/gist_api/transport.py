@@ -36,11 +36,15 @@ _TLS_MARKERS = (
     "tlserror",
     "[ssl",
     "ssl:",
+    "ssl_connect",
+    "ssl_error",
+    "openssl",
     "tls handshake",
     "ssl handshake",
     "unexpected_eof_while_reading",
     "wrong version number",
     "handshake failure",
+    "handshake",
 )
 _TLS_HANDSHAKE_MARKERS = (
     "certificate verify failed",
@@ -50,6 +54,7 @@ _TLS_HANDSHAKE_MARKERS = (
     "handshake failure",
     "self signed certificate",
     "unknown ca",
+    "handshake",
 )
 
 
@@ -172,6 +177,9 @@ def _classify_failure(exc: BaseException) -> _Failure:
             return _Failure("tls", "tls", ssl_error if ssl_error is not None else exc)
         return _Failure("connect", "connect", exc)
     if isinstance(exc, httpx.ConnectTimeout):
+        if _is_tls_failure(exc):
+            ssl_error = _find_ssl_error(exc)
+            return _Failure("tls", "tls", ssl_error if ssl_error is not None else exc)
         return _Failure("connect", "connect_timeout", exc)
     if isinstance(exc, httpx.PoolTimeout):
         return _Failure("connect", "pool_timeout", exc)
@@ -225,11 +233,15 @@ def _format_connection_error(failure: _Failure) -> tuple[str, BaseException]:
     return f"{type(cause).__name__}: {message}", cause
 
 
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
 def _parse_success_body(status: int, headers: Mapping[str, Any], text: str) -> Any:
     if text.strip() == "":
         return None
     try:
-        return json.loads(text)
+        return json.loads(text, parse_constant=_reject_json_constant)
     except (json.JSONDecodeError, ValueError):
         raise ApiError(
             f"Invalid JSON in response (HTTP {status})",
@@ -302,7 +314,9 @@ def _validate_request_arguments(
             raise TypeError("content must be bytes")
         raw_content = bytes(content)
     elif body is not None:
-        json_bytes = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        json_bytes = json.dumps(
+            body, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
 
     return (
         normalized_method,
@@ -313,6 +327,56 @@ def _validate_request_arguments(
         json_bytes,
         content_type if content is not None else None,
     )
+
+
+def _build_url(base_url: httpx.URL, path_with_query: str) -> httpx.URL:
+    base_ref = base_url._uri_reference  # noqa: SLF001
+    base_path = base_ref.path.rstrip("/") if base_ref.path else ""
+    full = f"{base_path}{path_with_query}"
+    if "?" in full:
+        raw_path, raw_query = full.split("?", 1)
+        query: str | None = raw_query
+    else:
+        raw_path = full
+        query = None
+    reference = base_ref._replace(path=raw_path or "/", query=query)
+    url = httpx.URL(base_url)
+    url._uri_reference = reference  # noqa: SLF001
+    return url
+
+
+def _build_request(
+    base_url: httpx.URL,
+    access_token: str,
+    method: object,
+    path_value: object,
+    query: object,
+    expect: object,
+    body: Any,
+    content: object,
+    content_type: object,
+) -> tuple[str, httpx.URL, dict[str, str], bytes | None, str | None]:
+    (
+        normalized_method,
+        normalized_path,
+        validated_query,
+        validated_expect,
+        raw_content,
+        json_bytes,
+        validated_content_type,
+    ) = _validate_request_arguments(method, path_value, query, expect, body, content, content_type)
+    headers = _base_headers(access_token)
+    if json_bytes is not None:
+        headers["Content-Type"] = "application/json"
+        payload: bytes | None = json_bytes
+    elif raw_content is not None:
+        if validated_content_type is not None:
+            headers["Content-Type"] = validated_content_type
+        payload = raw_content
+    else:
+        payload = None
+    url = _build_url(base_url, append_query(normalized_path, validated_query))
+    return normalized_method, url, headers, payload, validated_expect
 
 
 class Transport:
@@ -372,21 +436,6 @@ class Transport:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
-    def _build_url(self, path_with_query: str) -> httpx.URL:
-        base_ref = self._base_url_obj._uri_reference  # noqa: SLF001
-        base_path = base_ref.path.rstrip("/") if base_ref.path else ""
-        full = f"{base_path}{path_with_query}"
-        if "?" in full:
-            raw_path, raw_query = full.split("?", 1)
-            query: str | None = raw_query
-        else:
-            raw_path = full
-            query = None
-        reference = base_ref._replace(path=raw_path or "/", query=query)
-        url = httpx.URL(self._base_url_obj)
-        url._uri_reference = reference  # noqa: SLF001
-        return url
-
     def _send_and_decode(
         self,
         method: str,
@@ -404,14 +453,14 @@ class Transport:
             try:
                 for chunk in response.iter_bytes():
                     chunks.append(chunk)
-            except Exception:
+            except (httpx.HTTPError, OSError):
                 if not response.is_closed:
                     raise
             response_content = b"".join(chunks)
         finally:
             try:
                 response.close()
-            except Exception:
+            except (httpx.HTTPError, OSError):
                 pass
         return _decode_response(status, response_headers, response_content, expect)
 
@@ -428,28 +477,17 @@ class Transport:
     ) -> Any:
         if self._http.is_closed:
             raise RuntimeError("Cannot send a request, as the client has been closed.")
-        (
-            normalized_method,
-            normalized_path,
-            validated_query,
-            validated_expect,
-            raw_content,
-            json_bytes,
-            validated_content_type,
-        ) = _validate_request_arguments(method, path, query, expect, body, content, content_type)
-
-        headers = _base_headers(self._access_token)
-        if json_bytes is not None:
-            headers["Content-Type"] = "application/json"
-            payload = json_bytes
-        elif raw_content is not None:
-            if validated_content_type is not None:
-                headers["Content-Type"] = validated_content_type
-            payload = raw_content
-        else:
-            payload = None
-
-        url = self._build_url(append_query(normalized_path, validated_query))
+        normalized_method, url, headers, payload, validated_expect = _build_request(
+            self._base_url_obj,
+            self._access_token,
+            method,
+            path,
+            query,
+            expect,
+            body,
+            content,
+            content_type,
+        )
         attempt = 0
         while True:
             try:
@@ -463,7 +501,7 @@ class Transport:
                     attempt += 1
                     continue
                 raise
-            except Exception as exc:
+            except (httpx.HTTPError, OSError) as exc:
                 failure = _classify_failure(exc)
                 if (
                     _transport_failure_retryable(normalized_method, failure)
@@ -547,21 +585,6 @@ class AsyncTransport:
     async def __aexit__(self, *_exc: object) -> None:
         await self.aclose()
 
-    def _build_url(self, path_with_query: str) -> httpx.URL:
-        base_ref = self._base_url_obj._uri_reference  # noqa: SLF001
-        base_path = base_ref.path.rstrip("/") if base_ref.path else ""
-        full = f"{base_path}{path_with_query}"
-        if "?" in full:
-            raw_path, raw_query = full.split("?", 1)
-            query: str | None = raw_query
-        else:
-            raw_path = full
-            query = None
-        reference = base_ref._replace(path=raw_path or "/", query=query)
-        url = httpx.URL(self._base_url_obj)
-        url._uri_reference = reference  # noqa: SLF001
-        return url
-
     async def _send_and_decode(
         self,
         method: str,
@@ -579,14 +602,14 @@ class AsyncTransport:
             try:
                 async for chunk in response.aiter_bytes():
                     chunks.append(chunk)
-            except Exception:
+            except (httpx.HTTPError, OSError):
                 if not response.is_closed:
                     raise
             response_content = b"".join(chunks)
         finally:
             try:
                 await response.aclose()
-            except Exception:
+            except (httpx.HTTPError, OSError):
                 pass
         return _decode_response(status, response_headers, response_content, expect)
 
@@ -603,28 +626,17 @@ class AsyncTransport:
     ) -> Any:
         if self._http.is_closed:
             raise RuntimeError("Cannot send a request, as the client has been closed.")
-        (
-            normalized_method,
-            normalized_path,
-            validated_query,
-            validated_expect,
-            raw_content,
-            json_bytes,
-            validated_content_type,
-        ) = _validate_request_arguments(method, path, query, expect, body, content, content_type)
-
-        headers = _base_headers(self._access_token)
-        if json_bytes is not None:
-            headers["Content-Type"] = "application/json"
-            payload = json_bytes
-        elif raw_content is not None:
-            if validated_content_type is not None:
-                headers["Content-Type"] = validated_content_type
-            payload = raw_content
-        else:
-            payload = None
-
-        url = self._build_url(append_query(normalized_path, validated_query))
+        normalized_method, url, headers, payload, validated_expect = _build_request(
+            self._base_url_obj,
+            self._access_token,
+            method,
+            path,
+            query,
+            expect,
+            body,
+            content,
+            content_type,
+        )
         attempt = 0
         while True:
             try:
@@ -638,7 +650,7 @@ class AsyncTransport:
                     attempt += 1
                     continue
                 raise
-            except Exception as exc:
+            except (httpx.HTTPError, OSError) as exc:
                 failure = _classify_failure(exc)
                 if (
                     _transport_failure_retryable(normalized_method, failure)
