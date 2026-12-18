@@ -412,7 +412,9 @@ def _install_unreachable(respx_mock: respx.MockRouter) -> respx.Route:
     def timeout(_request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("connect timed out")
 
-    return respx_mock.get("https://10.255.255.1/teammates").mock(side_effect=timeout)
+    return respx_mock.get(url__regex=r"^https://127\.0\.0\.1:\d+/teammates$").mock(
+        side_effect=timeout
+    )
 
 
 def _run_cli(
@@ -707,6 +709,7 @@ def test_teammates_server_error_has_no_111_exemption(
     assert code != 0
     _, failed, _ = _counts(out)
     assert failed >= 1
+    assert "failed: teammates.find" in out
     assert "skip: teammates.find:" not in out
     combined = out + err
     assert "secret backend body" not in combined

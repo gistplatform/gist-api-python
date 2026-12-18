@@ -5,6 +5,7 @@ import base64
 import io
 import os
 import secrets
+import socket
 import sys
 import time
 from collections.abc import Callable
@@ -21,7 +22,6 @@ from gist_api import ConnectionError as GistConnectionError
 
 BASE_URL = "https://api.getgist.com"
 WORKSPACE_ID = "4uowcpnl"
-UNREACHABLE_BASE_URL = "https://10.255.255.1"
 COLLECTIONS_UPDATE_SKIP = "the API returns 500 until convertfox-external-api#97 is fixed"
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -1149,17 +1149,18 @@ class Smoke:
         self.expect_error("bad access token", AuthenticationError, bad_token)
 
         def unreachable() -> None:
-            with Client(
-                access_token="x",
-                base_url=UNREACHABLE_BASE_URL,
-                open_timeout=1,
-            ) as client:
-                client.teammates.list()
+            # Reserve a loopback port without listening so the connection is refused.
+            with socket.socket() as reserved:
+                reserved.bind(("127.0.0.1", 0))
+                url = f"https://127.0.0.1:{reserved.getsockname()[1]}"
+                with Client(access_token="x", base_url=url, open_timeout=1) as client:
+                    client.teammates.list()
 
         self.expect_error("unreachable base_url", GistConnectionError, unreachable)
 
     def report(self) -> str:
         lines = [f"counts: passed={self.passed} failed={self.failures} skipped={len(self.skips)}"]
+        lines.extend(f"failed: {name}" for name in self.failed_steps)
         for label, value in self.ids.items():
             lines.append(f"id: {label}={_safe_id(value)}")
         for step_name, reason in self.skips:
