@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import inspect
 import io
@@ -233,7 +234,10 @@ def discover_clients() -> dict[str, dict[str, Implementation]]:
     finally:
         sync_client.close()
     async_client = AsyncClient(access_token="parity-token")
-    async_operations = _discover_on(async_client)
+    try:
+        async_operations = _discover_on(async_client)
+    finally:
+        asyncio.run(async_client.aclose())
     return {"sync": sync_operations, "async": async_operations}
 
 

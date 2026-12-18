@@ -336,3 +336,14 @@ def test_unknown_markers_rejected() -> None:
     assert "mystery.missing" in message
     assert "unknown case" in message
     assert "RES-999" in message
+
+
+def test_discovery_closes_async_client(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from gist_api import AsyncClient
+
+    close = AsyncMock()
+    monkeypatch.setattr(AsyncClient, "aclose", close)
+    load_parity().discover_clients()
+    close.assert_awaited_once()
