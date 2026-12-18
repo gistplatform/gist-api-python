@@ -4,12 +4,19 @@ from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from ._validation import DEFAULT_BASE_URL
+from .resources.campaigns import AsyncCampaigns, Campaigns
 from .resources.companies import AsyncCompanies, Companies
 from .resources.company_properties import AsyncCompanyProperties, CompanyProperties
 from .resources.deals import AsyncDeals, Deals
+from .resources.events import AsyncEvents, Events
+from .resources.forms import AsyncForms, Forms
 from .resources.notes import AsyncNotes, Notes
 from .resources.pipelines import AsyncPipelines, Pipelines
+from .resources.segments import AsyncSegments, Segments
 from .resources.stages import AsyncStages, Stages
+from .resources.subscription_types import AsyncSubscriptionTypes, SubscriptionTypes
+from .resources.tags import AsyncTags, Tags
+from .resources.teammates import AsyncTeammates, Teammates
 from .resources.teams import AsyncTeams, Teams
 from .transport import AsyncTransport, Transport
 
@@ -42,6 +49,13 @@ class Client:
             uniform=uniform,
         )
         self.teams = Teams(self._transport)
+        self.teammates = Teammates(self._transport)
+        self.subscription_types = SubscriptionTypes(self._transport)
+        self.segments = Segments(self._transport)
+        self.forms = Forms(self._transport)
+        self.events = Events(self._transport)
+        self.campaigns = Campaigns(self._transport)
+        self.tags = Tags(self._transport)
         self.deals = Deals(self._transport)
         self.stages = Stages(self._transport)
         self.pipelines = Pipelines(self._transport)
@@ -101,6 +115,13 @@ class AsyncClient:
             uniform=uniform,
         )
         self.teams = AsyncTeams(self._transport)
+        self.teammates = AsyncTeammates(self._transport)
+        self.subscription_types = AsyncSubscriptionTypes(self._transport)
+        self.segments = AsyncSegments(self._transport)
+        self.forms = AsyncForms(self._transport)
+        self.events = AsyncEvents(self._transport)
+        self.campaigns = AsyncCampaigns(self._transport)
+        self.tags = AsyncTags(self._transport)
         self.deals = AsyncDeals(self._transport)
         self.stages = AsyncStages(self._transport)
         self.pipelines = AsyncPipelines(self._transport)

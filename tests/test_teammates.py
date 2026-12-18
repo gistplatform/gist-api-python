@@ -8,13 +8,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List, NotFoundError
-from gist_api.resources.teammates import AsyncTeammates, Teammates
 
 
 @pytest.fixture
 def teammates(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Teammates if mode == "sync" else AsyncTeammates)(client._transport)
+    return make_client(access_token="tok").teammates
 
 
 @pytest.mark.case("RES-297")
@@ -67,7 +65,7 @@ def test_teammates_find_rejects_null_id_before_io(
     with pytest.raises(ValueError, match="^id is required$"):
         run(teammates.find(None))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-300")
@@ -80,7 +78,7 @@ def test_teammates_find_rejects_blank_id_before_io(
     with pytest.raises(ValueError, match="^id is required$"):
         run(teammates.find(" "))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-301")
@@ -154,4 +152,10 @@ def test_teammates_find_by_rejects_blank_email_before_io(
         with pytest.raises(ValueError, match="^email must not be blank$"):
             run(teammates.find_by(email=email))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
+
+
+def test_teammate_email_type_rejected_before_request(teammates, run, respx_mock):
+    with pytest.raises(TypeError):
+        run(teammates.find_by(email=["a@example.com"]))
+    assert not respx_mock.calls

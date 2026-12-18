@@ -9,13 +9,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List
-from gist_api.resources.subscription_types import AsyncSubscriptionTypes, SubscriptionTypes
 
 
 @pytest.fixture
 def subscription_types(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (SubscriptionTypes if mode == "sync" else AsyncSubscriptionTypes)(client._transport)
+    return make_client(access_token="tok").subscription_types
 
 
 def _body(route: respx.Route) -> Any:
@@ -186,4 +184,4 @@ def test_subscription_types_id_validation_rejects_null_and_blank_ids_before_io(
         with pytest.raises(ValueError, match="^id is required$"):
             run(call())
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0

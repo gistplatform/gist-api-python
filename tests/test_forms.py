@@ -9,13 +9,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List
-from gist_api.resources.forms import AsyncForms, Forms
 
 
 @pytest.fixture
 def forms(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Forms if mode == "sync" else AsyncForms)(client._transport)
+    return make_client(access_token="tok").forms
 
 
 @pytest.mark.case("RES-206")
@@ -172,4 +170,4 @@ def test_forms_id_validation_rejects_null_and_blank_ids_before_io(
         with pytest.raises(ValueError, match="^id is required$"):
             run(call())
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0

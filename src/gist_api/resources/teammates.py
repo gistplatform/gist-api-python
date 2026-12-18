@@ -8,6 +8,8 @@ from .base import AsyncBaseResource, BaseResource
 
 
 def _find_by_query(email: object) -> dict[str, Any]:
+    if email is not None and not isinstance(email, str):
+        raise TypeError("email must be a string")
     return {"email": require_not_blank("email", email)}
 
 
@@ -21,7 +23,7 @@ class Teammates(BaseResource):
             self._get(path("teammates", require_id(id)), envelope="teammate"),
         )
 
-    def find_by(self, *, email: object) -> dict[str, Any]:
+    def find_by(self, *, email: str) -> dict[str, Any]:
         return cast(
             dict[str, Any],
             self._get("/teammates", query=_find_by_query(email), envelope="teammate"),
@@ -38,7 +40,7 @@ class AsyncTeammates(AsyncBaseResource):
             await self._get(path("teammates", require_id(id)), envelope="teammate"),
         )
 
-    async def find_by(self, *, email: object) -> dict[str, Any]:
+    async def find_by(self, *, email: str) -> dict[str, Any]:
         return cast(
             dict[str, Any],
             await self._get("/teammates", query=_find_by_query(email), envelope="teammate"),

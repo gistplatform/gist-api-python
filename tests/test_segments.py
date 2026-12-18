@@ -8,13 +8,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, AuthenticationError, List
-from gist_api.resources.segments import AsyncSegments, Segments
 
 
 @pytest.fixture
 def segments(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Segments if mode == "sync" else AsyncSegments)(client._transport)
+    return make_client(access_token="tok").segments
 
 
 @pytest.mark.case("RES-257")
@@ -87,4 +85,4 @@ def test_segments_find_rejects_null_and_blank_ids_before_io(
         with pytest.raises(ValueError, match="^id is required$"):
             run(segments.find(identifier))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0

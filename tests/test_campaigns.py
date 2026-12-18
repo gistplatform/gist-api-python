@@ -9,13 +9,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List
-from gist_api.resources.campaigns import AsyncCampaigns, Campaigns
 
 
 @pytest.fixture
 def campaigns(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Campaigns if mode == "sync" else AsyncCampaigns)(client._transport)
+    return make_client(access_token="tok").campaigns
 
 
 def _body(route: respx.Route) -> Any:
@@ -185,4 +183,4 @@ def test_campaigns_id_validation_rejects_null_and_blank_ids_before_io(
         with pytest.raises(ValueError, match="^id is required$"):
             run(call())
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0

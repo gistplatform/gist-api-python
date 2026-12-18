@@ -9,13 +9,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List
-from gist_api.resources.events import AsyncEvents, Events
 
 
 @pytest.fixture
 def events(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Events if mode == "sync" else AsyncEvents)(client._transport)
+    return make_client(access_token="tok").events
 
 
 @pytest.mark.case("RES-203")

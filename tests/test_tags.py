@@ -9,13 +9,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List
-from gist_api.resources.tags import AsyncTags, Tags
 
 
 @pytest.fixture
 def tags(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Tags if mode == "sync" else AsyncTags)(client._transport)
+    return make_client(access_token="tok").tags
 
 
 def _body(route: respx.Route) -> Any:
@@ -73,7 +71,7 @@ def test_tags_create_rejects_blank_name_before_io(
         with pytest.raises(ValueError, match="^name is required$"):
             run(tags.create(name=name))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-283")
@@ -106,7 +104,7 @@ def test_tags_update_rejects_null_id_before_io(
     with pytest.raises(ValueError, match="^id is required$"):
         run(tags.update(None, name="VIP"))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-285")
@@ -119,7 +117,7 @@ def test_tags_update_rejects_blank_name_before_io(
     with pytest.raises(ValueError, match="^name is required$"):
         run(tags.update(5, name=" "))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-286")
@@ -170,7 +168,7 @@ def test_tags_tag_contacts_rejects_empty_contacts_before_io(
     with pytest.raises(ValueError, match="^contacts must be a non-empty array$"):
         run(tags.tag_contacts(name="a", contacts=[]))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-289")
@@ -180,10 +178,10 @@ def test_tags_tag_contacts_rejects_non_map_contact_before_io(
     tags: Any,
     respx_mock: respx.MockRouter,
 ) -> None:
-    with pytest.raises(ValueError, match="^each contact must be a map$"):
+    with pytest.raises(TypeError, match="^each contact must be a map$"):
         run(tags.tag_contacts(name="VIP", contacts=["a@x.com"]))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-290")
@@ -196,7 +194,7 @@ def test_tags_tag_contacts_rejects_blank_name_before_io(
     with pytest.raises(ValueError, match="^name is required$"):
         run(tags.tag_contacts(name=" ", contacts=[{"email": "a@x.com"}]))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-291")
@@ -279,10 +277,10 @@ def test_tags_untag_contacts_rejects_non_array_contacts_before_io(
     tags: Any,
     respx_mock: respx.MockRouter,
 ) -> None:
-    with pytest.raises(ValueError, match="^contacts must be a non-empty array$"):
+    with pytest.raises(TypeError, match="^contacts must be a non-empty array$"):
         run(tags.untag_contacts(name="a", contacts="x"))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-294")
@@ -292,10 +290,10 @@ def test_tags_untag_contacts_rejects_non_map_contact_before_io(
     tags: Any,
     respx_mock: respx.MockRouter,
 ) -> None:
-    with pytest.raises(ValueError, match="^each contact must be a map$"):
+    with pytest.raises(TypeError, match="^each contact must be a map$"):
         run(tags.untag_contacts(name="VIP", contacts=["a@x.com"]))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
 
 
 @pytest.mark.case("RES-295")
@@ -325,4 +323,12 @@ def test_tags_delete_rejects_blank_id_before_io(
     with pytest.raises(ValueError, match="^id is required$"):
         run(tags.delete(""))
 
-    assert len(respx_mock.routes) == 0
+    assert len(respx_mock.calls) == 0
+
+
+def test_tag_types_rejected_before_request(tags, run, respx_mock):
+    with pytest.raises(TypeError):
+        run(tags.create(name=42))
+    with pytest.raises(TypeError):
+        run(tags.tag_contacts(name="VIP", contacts=[{"id": 1}], id=[]))
+    assert not respx_mock.calls
