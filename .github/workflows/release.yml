@@ -67,10 +67,11 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/clean/bin/python" dist/*.whl
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/clean/bin/python" - <<'PY'
+          from importlib.metadata import version
           import gist_api
           from gist_api import AsyncClient, AsyncList, Client, List
 
-          assert gist_api.__version__ == "1.0.0"
+          assert gist_api.__version__ == version("gist-api")
           print(gist_api.__version__, Client.__name__, AsyncClient.__name__, List.__name__, AsyncList.__name__)
           PY
       - uses: actions/upload-artifact@v7
@@ -106,5 +107,6 @@ jobs:
           path: release-notes
       - name: Create the GitHub release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes/notes.md
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes/notes.md

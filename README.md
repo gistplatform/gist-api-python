@@ -152,7 +152,7 @@ batch = client.contacts.batch_create(
 client.contacts.batch_status(batch["batch_id"])
 ```
 
-`contacts.find_by` and `contacts.delete_by` use keyword-only `email` or `user_id` arguments and require exactly one non-blank identifier; zero, two or a blank value raises `ValueError`. A missing, blank, `.` or `..` positional ID raises `ValueError` before any request. `contacts.create` upserts by `id`, then `user_id`, then `email`; an email-only contact creates a lead while a `user_id` creates a user. `contacts.batch_create` requires a `contacts` array (non-array raises `TypeError` before I/O); the server queues the import and returns `batch_id`. `contacts.batch_status` returns the whole body unchanged, including import `errors`, because it has no expected marker.
+`contacts.find_by` and `contacts.delete_by` use keyword-only `email` or `user_id` arguments and require exactly one non-blank identifier; zero, two or a blank value raises `ValueError`. A null, blank, `.` or `..` positional ID raises `ValueError` before any request. `contacts.create` upserts by `id`, then `user_id`, then `email`; an email-only contact creates a lead while a `user_id` creates a user. `contacts.batch_create` requires a `contacts` array (non-array raises `TypeError` before I/O); the server queues the import and returns `batch_id`. `contacts.batch_status` returns the whole body unchanged, including import `errors`, because it has no expected marker.
 
 `contacts.list(email=...)` and `contacts.list(user_id=...)` fall into the server's single-contact branch and produce an empty page because there is no `contacts` array; use `contacts.find_by` instead.
 
@@ -243,7 +243,8 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
     results = client.conversations.search(filters, per_page=50)
     print([conversation["id"] for conversation in results])  # [1]
     following = results.next_page()
-    print([conversation["id"] for conversation in following])  # [2]
+    if following is not None:
+        print([conversation["id"] for conversation in following])  # [2]
 ```
 
 #### Async search example
@@ -262,7 +263,8 @@ async def main() -> None:
         results = await client.conversations.search(filters, per_page=50)
         print([conversation["id"] for conversation in results])  # [1]
         following = await results.next_page()
-        print([conversation["id"] for conversation in following])  # [2]
+        if following is not None:
+            print([conversation["id"] for conversation in following])  # [2]
 
 
 asyncio.run(main())
@@ -671,7 +673,8 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
     print(len(page), page.has_next_page)  # 1 True
 
     following = page.next_page()
-    print([contact["id"] for contact in following])  # [2]
+    if following is not None:
+        print([contact["id"] for contact in following])  # [2]
 ```
 
 ### Auto-paging example
@@ -702,7 +705,8 @@ async def main() -> None:
         print(len(page), page.has_next_page)  # 1 True
 
         following = await page.next_page()
-        print([contact["id"] for contact in following])  # [2]
+        if following is not None:
+            print([contact["id"] for contact in following])  # [2]
 
 
 asyncio.run(main())
@@ -767,7 +771,7 @@ Some API failures come back as HTTP 200 with a body such as `{"errors": ["Someth
 
 Error messages use the first structured error's `code` and `message`, then the first usable string when there are no structured errors, then top-level `message`, top-level `error`, and finally `HTTP <status>` (or `The API returned errors with HTTP <status>` for HTTP 200 error bodies). Non-JSON error bodies preserve the raw body and fallback status message. An empty 2xx response returns `None` before list wrapping (an empty page for list methods); invalid nonempty JSON in a 2xx response raises plain `ApiError` with message `Invalid JSON in response (HTTP <status>)` and is not retried. Non-object 2xx JSON is returned unchanged or wraps as an empty page, never as a field error.
 
-Misuse raises `ValueError` for invalid values (a missing or blank ID, a missing parent ID such as `contact_id is required`, `find_by` with zero or two identifiers, invalid client options) and `TypeError` for wrong types or call signatures.
+Misuse raises `ValueError` for invalid values (a null or blank ID, a null parent ID such as `contact_id is required`, `find_by` with zero or two identifiers, invalid client options) and `TypeError` for wrong types or call signatures.
 
 ```python
 from gist_api import ApiError, ConnectionError, NotFoundError, RateLimitError
@@ -827,7 +831,7 @@ Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for
 2. Merge the change to the default branch (`main`).
 3. The owner pushes a tag matching the version (`vX.Y.Z`), for example `git tag v1.0.1 && git push origin v1.0.1`. Never push, tag or publish without the owner's explicit authorization.
 
-The `.github/workflows/release.yml` workflow runs the offline release guard (`scripts/release.py check --tag "$GITHUB_REF_NAME" --notes-file notes.md`), which checks the exact tag against both the package and source versions and the dated changelog, and extracts only the matching changelog notes. It then runs the locked test matrix, Ruff lint and format checks, `mypy --strict src`, standalone parity and pytest on Python 3.10, 3.14 and 3.15, builds the wheel and source archive, inspects their allowlisted contents (library files, `py.typed`, README, CHANGELOG, LICENSE and required distribution metadata only; no scripts, tests, caches, secrets or workspace files), and installs the wheel in a clean environment to confirm version 1.0.0 and the public clients and page types. The publish job uploads the checked artifacts to PyPI using trusted publishing (OIDC, no API key) with least privilege, and the final job creates the GitHub release from the extracted notes.
+The `.github/workflows/release.yml` workflow runs the offline release guard (`scripts/release.py check --tag "$GITHUB_REF_NAME" --notes-file notes.md`), which checks the exact tag against both the package and source versions and the dated changelog, and extracts only the matching changelog notes. It then runs the locked test matrix, Ruff lint and format checks, `mypy --strict src`, standalone parity and pytest on Python 3.10, 3.14 and 3.15, builds the wheel and source archive, inspects their allowlisted contents (library files, `py.typed`, README, CHANGELOG, LICENSE and required distribution metadata only; no scripts, tests, caches, secrets or workspace files), and installs the wheel in a clean environment to confirm the package version and the public clients and page types. The publish job uploads the checked artifacts to PyPI using trusted publishing (OIDC, no API key) with least privilege, and the final job creates the GitHub release from the extracted notes.
 
 One-time setup: on PyPI add a trusted publisher for the `gist-api` package with repository `gistplatform/gist-api-python`, workflow `release.yml`, and no environment. Local guard checks and offline release tests:
 

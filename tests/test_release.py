@@ -391,3 +391,11 @@ def test_workflows_cover_required_checks_without_live_calls_or_secrets() -> None
     assert "contents: write" in release
     assert "tags:" in release
     assert '"v*"' in release
+
+
+def test_release_job_has_repository_without_checkout():
+    job = RELEASE_WORKFLOW.read_text().split("  github-release:", 1)[1]
+    assert "GH_REPO: ${{ github.repository }}" in job
+    assert "--verify-tag" in job
+    for workflow in (CI_WORKFLOW, RELEASE_WORKFLOW):
+        assert 'gist_api.__version__ == version("gist-api")' in workflow.read_text()
