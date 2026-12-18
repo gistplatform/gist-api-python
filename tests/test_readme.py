@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import respx
+
+ROOT = Path(__file__).resolve().parents[1]
+README = ROOT / "README.md"
+TOKEN = "readme-test-token"
+
+REQUIRED_HEADINGS = (
+    "Installation",
+    "Quick start",
+    "Configuration",
+    "Authentication",
+    "Async usage",
+    "Lifecycle",
+    "Thread safety",
+    "Contacts",
+    "Conversations",
+    "Events",
+    "Tags",
+    "Subscription types",
+    "Segments",
+    "Forms",
+    "Campaigns",
+    "Teams",
+    "Teammates",
+    "Companies",
+    "Notes",
+    "Pipelines and stages",
+    "Deals",
+    "Articles and collections",
+    "Assets",
+    "News",
+    "Ecommerce",
+    "Workspace",
+    "Pagination",
+    "Errors",
+    "Retries",
+    "Supported Python versions",
+    "Development",
+    "Releasing",
+    "License",
+)
+
+
+def readme_text() -> str:
+    assert README.is_file(), f"missing README at {README}"
+    return README.read_text(encoding="utf-8")
+
+
+def heading_titles(text: str) -> list[str]:
+    return [
+        match.group(2).strip()
+        for match in re.finditer(r"^(#{1,6})\s+(.*?)\s*$", text, flags=re.MULTILINE)
+    ]
+
+
+def python_blocks(text: str) -> list[str]:
+    return re.findall(r"```python\n(.*?)\n```", text, flags=re.DOTALL)
+
+
+def extract_example(text: str, heading: str) -> str:
+    lines = text.splitlines()
+    start = None
+    level = 0
+    for index, line in enumerate(lines):
+        match = re.match(r"^(#{1,6})\s+(.*?)\s*$", line)
+        if match and match.group(2) == heading:
+            start = index
+            level = len(match.group(1))
+            break
+    assert start is not None, f"README is missing heading {heading!r}"
+
+    index = start + 1
+    while index < len(lines):
+        line = lines[index]
+        match = re.match(r"^(#{1,6})\s+", line)
+        if match and len(match.group(1)) <= level:
+            break
+        if line.strip() == "```python":
+            block: list[str] = []
+            index += 1
+            while index < len(lines) and lines[index].strip() != "```":
+                block.append(lines[index])
+                index += 1
+            assert index < len(lines), f"unterminated code block under {heading!r}"
+            return "\n".join(block) + "\n"
+        index += 1
+    raise AssertionError(f"README heading {heading!r} has no python example")
+
+
+def run_example(block: str) -> str:
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        exec(compile(block, "<README example>", "exec"), {"__name__": "__main__"})
+    return output.getvalue()
+
+
+def test_readme_has_required_sections_and_compiles_examples() -> None:
+    text = readme_text()
+    titles = heading_titles(text)
+
+    for heading in REQUIRED_HEADINGS:
+        assert heading in titles, f"README is missing heading {heading!r}"
+    assert "Search" in titles
+    assert not any("Upgrading from 0.2" in title for title in titles)
+    assert not any("Gist::" in line for line in text.splitlines())
+
+    blocks = python_blocks(text)
+    assert len(blocks) >= 10
+    for index, block in enumerate(blocks, 1):
+        compile(block, f"<README block {index}>", "exec")
+
+
+def test_readme_covers_caveats_and_public_precautions_without_private_paths() -> None:
+    text = readme_text()
+    lowered = text.lower()
+
+    required_phrases = (
+        "pip install gist-api",
+        "import gist_api",
+        "gist-api-python/1.0.0",
+        "httpx",
+        "base_url",
+        "open_timeout",
+        "read_timeout",
+        "max_retries",
+        "from_",
+        "ValueError",
+        "TypeError",
+        "auto_paging_iter",
+        "next_page",
+        "AsyncList",
+        "starting_after",
+        "search_text",
+        "collection_id",
+        'status="published"',
+        "application/octet-stream",
+        "5 MB",
+        "JPEG",
+        "PNG",
+        "GIF",
+        "WebP",
+        "503",
+        "UnprocessableEntityError",
+        "RateLimitError",
+        "ConnectionError",
+        "4uowcpnl",
+        "internal workspace key",
+        "GIST_API_KEY",
+        "3.10",
+        "3.14",
+        "3.15",
+        "uv sync --locked",
+        "ruff check .",
+        "ruff format --check .",
+        "mypy --strict src",
+        "scripts/parity.py",
+        "scripts/release.py",
+        "uv build",
+        "OIDC",
+    )
+    for phrase in required_phrases:
+        assert phrase in text, f"README is missing {phrase!r}"
+
+    for phrase in (
+        "batch_status",
+        "API key only",
+        "read-only",
+        "teammate",
+        "collections.update",
+        "articles.list",
+        "articles.search",
+        "#111",
+        "#97",
+    ):
+        assert phrase.lower() in lowered, f"README is missing caveat {phrase!r}"
+
+    for private in (
+        "~/.config",
+        "gist-api.env",
+        "local-docs",
+        "/Users/",
+        "/Volumes/",
+        ".worktrees",
+    ):
+        assert private not in text, f"README must not include private path {private!r}"
+
+
+@pytest.mark.parametrize("heading", ["Quick start", "Async usage"])
+def test_readme_quick_start_examples_run(monkeypatch: pytest.MonkeyPatch, heading: str) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={"contact": {"id": 42}})
+        return httpx.Response(200, json={"contacts": [{"email": "ada@example.com"}], "pages": {}})
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        create_route = mock.post("https://api.getgist.com/contacts").mock(side_effect=handler)
+        list_route = mock.get("https://api.getgist.com/contacts?per_page=50").mock(
+            side_effect=handler
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == ["42", "ada@example.com"]
+    assert len(requests) == 2
+    assert create_route.call_count == 1
+    assert list_route.call_count == 1
+    assert json.loads(create_route.calls[0].request.content) == {
+        "email": "ada@example.com",
+        "name": "Ada Lovelace",
+    }
+    assert all(request.headers["authorization"] == f"Bearer {TOKEN}" for request in requests)
+
+
+@pytest.mark.parametrize(
+    ("heading", "first_url", "second_url", "first_response"),
+    [
+        (
+            "Sync pagination example",
+            "https://api.getgist.com/contacts?per_page=1",
+            "https://api.getgist.com/contacts?page=2&per_page=1",
+            {
+                "contacts": [{"id": 1}],
+                "pages": {"next": "https://api.getgist.com/contacts?page=2&per_page=1"},
+            },
+        ),
+        (
+            "Async pagination example",
+            "https://api.getgist.com/contacts?per_page=1",
+            "https://api.getgist.com/contacts?page=2&per_page=1",
+            {
+                "contacts": [{"id": 1}],
+                "pages": {"next": "https://api.getgist.com/contacts?page=2&per_page=1"},
+            },
+        ),
+    ],
+)
+def test_readme_pagination_examples_follow_one_page_at_a_time(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+    first_url: str,
+    second_url: str,
+    first_response: dict[str, Any],
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    second_response = {"contacts": [{"id": 2}], "pages": {}}
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        first_route = mock.get(first_url).mock(
+            return_value=httpx.Response(200, json=first_response)
+        )
+        second_route = mock.get(second_url).mock(
+            return_value=httpx.Response(200, json=second_response)
+        )
+        output = run_example(block)
+
+    assert output.splitlines()[0] == "[1]"
+    assert "[2]" in output.splitlines()
+    assert first_route.call_count == 1
+    assert second_route.call_count == 1
+    for route in (first_route, second_route):
+        assert route.calls[0].request.headers["authorization"] == f"Bearer {TOKEN}"
+
+
+@pytest.mark.parametrize("heading", ["Auto-paging example", "Async auto-paging example"])
+def test_readme_auto_paging_examples_fetch_both_pages(
+    monkeypatch: pytest.MonkeyPatch, heading: str
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    first_url = "https://api.getgist.com/contacts?per_page=1"
+    second_url = "https://api.getgist.com/contacts?page=2&per_page=1"
+    first_response = {
+        "contacts": [{"id": 1}],
+        "pages": {"next": "https://api.getgist.com/contacts?page=2&per_page=1"},
+    }
+    second_response = {"contacts": [{"id": 2}], "pages": {}}
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        first_route = mock.get(first_url).mock(
+            return_value=httpx.Response(200, json=first_response)
+        )
+        second_route = mock.get(second_url).mock(
+            return_value=httpx.Response(200, json=second_response)
+        )
+        output = run_example(block)
+
+    assert output.strip() == "[1, 2]"
+    assert first_route.call_count == 1
+    assert second_route.call_count == 1
+
+
+@pytest.mark.parametrize("heading", ["Sync search example", "Async search example"])
+def test_readme_search_examples_repost_body_and_stay_on_configured_origin(
+    monkeypatch: pytest.MonkeyPatch, heading: str
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    initial_url = "https://api.getgist.com/conversations/search?per_page=50"
+    next_url = "https://api.getgist.com/conversations/search?page=2&per_page=50"
+    foreign_next = "https://foreign.example/conversations/search?page=2&per_page=50"
+    expected_filters = [{"criteria": [{"key": "state", "operator": "=", "value": "open"}]}]
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        first_route = mock.post(initial_url).mock(
+            return_value=httpx.Response(
+                200,
+                json={"conversations": [{"id": 1}], "pages": {"next": foreign_next}},
+            )
+        )
+        second_route = mock.post(next_url).mock(
+            return_value=httpx.Response(200, json={"conversations": [{"id": 2}], "pages": {}})
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == ["[1]", "[2]"]
+    assert first_route.call_count == 1
+    assert second_route.call_count == 1
+    for route in (first_route, second_route):
+        request = route.calls[0].request
+        assert request.method == "POST"
+        assert request.url.host == "api.getgist.com"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert json.loads(request.content) == {"filter_query": expected_filters}
+
+
+def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:
+    text = readme_text()
+    assert "teammates.find" in text and "teammates.find_by" in text
+    assert "ServerError" in text
+    assert "collections.update" in text
+    assert "articles.list" in text
+    assert "articles.search" in text
+    assert "pass page=" in text
+    assert "scripts/smoke.py" in text
+    assert "never in CI" in text or "never call Gist" in text
+    assert "counts" in text.lower() and "skip" in text.lower()
