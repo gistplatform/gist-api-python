@@ -1,0 +1,845 @@
+# gist-api
+
+The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, news, file uploads and ecommerce.
+
+Install `gist-api` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
+
+## Installation
+
+```sh
+pip install gist-api
+```
+
+Or with uv:
+
+```sh
+uv add gist-api
+```
+
+Requires Python 3.10 or later.
+
+## Quick start
+
+```python
+import os
+
+from gist_api import Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    contact = client.contacts.create(email="ada@example.com", name="Ada Lovelace")
+    print(contact["id"])  # 42
+
+    page = client.contacts.list(per_page=50)
+    for record in page:
+        print(record["email"])
+```
+
+Resource methods return plain `dict` objects with string keys: the API's JSON with its outer envelope removed. List methods return a `List` (or `AsyncList`) page object; see [Pagination](#pagination). Methods that take attributes accept a dictionary, keyword arguments, or both; keyword arguments override dictionary entries with the same wire key, and unknown API fields pass through. `from_` is accepted as the keyword spelling of the reserved wire key `from` for conversation sender maps; a literal dictionary key `"from"` is preserved.
+
+Client representations include only the class and normalised `base_url`; access tokens never appear in `repr()`, errors or diagnostics.
+
+## Configuration
+
+`Client` and `AsyncClient` accept the same options:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `access_token` | required | API key or OAuth access token. Raw tokens and `"Bearer <token>"` are both accepted; one case-insensitive prefix is removed. The client sends exactly one `Authorization: Bearer <token>` header. |
+| `base_url` | `"https://api.getgist.com"` | Absolute HTTP(S) URL. Trailing slashes are stripped; an optional path prefix is preserved exactly once. Credentials, query strings, fragments and malformed URLs are rejected. Redirects are not followed, so a 3xx response raises `ApiError`. |
+| `open_timeout` | `5` | Connection open timeout in seconds; must be a positive number. |
+| `read_timeout` | `30` | Response read timeout in seconds; must be a positive number. |
+| `max_retries` | `2` | Extra attempts for retryable failures. Must be a non-negative integer; set to `0` to disable retries. |
+
+```python
+from gist_api import Client
+
+client = Client(
+    access_token="your-token",
+    base_url="https://api.getgist.com",
+    open_timeout=5,
+    read_timeout=30,
+    max_retries=2,
+)
+```
+
+Invalid values raise `ValueError`; wrong types or invalid call signatures raise `TypeError`. Both are rejected locally before any request is sent. Requests send `Accept: application/json` and `User-Agent: gist-api-python/1.0.0 python/<runtime version>` using the installed package and Python versions. Tokens are never sent in query parameters or included in error messages.
+
+Positional IDs accept strings or integers, are required and must not be blank, `.` or `..`. Path segments are percent-encoded, including dots as `%2E`, spaces as `%20` and embedded slashes as `%2F`. Parent IDs are validated before child IDs.
+
+## Authentication
+
+Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). API keys work on every endpoint.
+
+OAuth access tokens work only on the resources an app's scopes cover; elsewhere the API returns `401` (`AuthenticationError`).
+
+| Resource | OAuth token |
+| --- | --- |
+| `contacts` (except `batch_status`, `companies`, `add_company`, `remove_company`) | Yes |
+| `conversations` (including `search`) | Yes |
+| `events.list` | Yes |
+| `tags` | Yes |
+| `teams`, `teammates` | Yes |
+| `client.token_info` | Yes, with any valid token |
+| Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, assets, news, ecommerce | No: API key only |
+
+Read-only API keys allow GET requests and `conversations.search` (`POST /conversations/search`); any other write raises `gist_api.PermissionError` (`403`). `gist_api.PermissionError` shadows the built-in exception name if imported directly.
+
+The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`RateLimitError`); the client retries them as described under [Retries](#retries).
+
+## Async usage
+
+`AsyncClient` exposes the same resources and method signatures as `Client`. Every non-page method returns an awaitable, and list methods return an `AsyncList`. Close the client with `async with` or `await client.aclose()`.
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        contact = await client.contacts.create(email="ada@example.com", name="Ada Lovelace")
+        print(contact["id"])  # 42
+
+        page = await client.contacts.list(per_page=50)
+        async for record in page:
+            print(record["email"])
+
+
+asyncio.run(main())
+```
+
+For awaitable page traversal use `await page.next_page()` and `async for` over `page.auto_paging_iter()`. See [Async pagination example](#async-pagination-example) and [Async search example](#async-search-example). An `AsyncClient` is safe for concurrent independent tasks on one event loop; create one client per event loop and close it after all tasks finish. Tokens and configuration are isolated per client instance.
+
+## Lifecycle
+
+Use `Client` as a context manager (`with Client(...) as client:`) or call `client.close()` when finished. `AsyncClient` supports `async with` and `await client.aclose()`. Both hold an underlying `httpx` client and must be closed deterministically; requesting through a closed client raises `RuntimeError`. Resource readers are built once and return the same object on each access (`client.contacts is client.contacts`). `client.contact_notes` and `client.company_notes` are separate instances of the same note resource class bound to the contacts and companies paths.
+
+## Thread safety
+
+One open `Client` can be shared across threads: resources hold no per-request mutable state and each request is independent. One `AsyncClient` can be shared by concurrent independent tasks on a single event loop. Do not share an `AsyncClient` across event loops; create a separate client per loop. Tokens and configuration are isolated per client instance.
+
+## Contacts
+
+```python
+# List contacts (query params include page, per_page, order, order_by and the
+# contacts filters from the API reference)
+contacts = client.contacts.list(per_page=50, page=1)
+for contact in contacts:
+    print(contact["email"])
+
+# Find by id, email or user_id
+client.contacts.find(42)
+client.contacts.find_by(email="ada@example.com")
+client.contacts.find_by(user_id="user-123")
+
+# Create or update (upsert) by id, email or user_id
+client.contacts.create(email="ada@example.com", name="Ada Lovelace")
+client.contacts.create(id=42, name="Ada Byron")
+client.contacts.create(user_id="user-123", email="ada@example.com")
+
+# Delete by id, email or user_id
+# Deletions run asynchronously: find can still return the contact for a few seconds
+client.contacts.delete(42)
+client.contacts.delete_by(email="ada@example.com")
+client.contacts.delete_by(user_id="user-123")
+
+# Batch import and check its status
+batch = client.contacts.batch_create(
+    contacts=[{"email": "ada@example.com"}, {"email": "grace@example.com"}]
+)
+client.contacts.batch_status(batch["batch_id"])
+```
+
+`contacts.find_by` and `contacts.delete_by` use keyword-only `email` or `user_id` arguments and require exactly one non-blank identifier; zero, two or a blank value raises `ValueError`. A null, blank, `.` or `..` positional ID raises `ValueError` before any request. `contacts.create` upserts by `id`, then `user_id`, then `email`; an email-only contact creates a lead while a `user_id` creates a user. `contacts.batch_create` requires a `contacts` array (non-array raises `TypeError` before I/O); the server queues the import and returns `batch_id`. `contacts.batch_status` returns the whole body unchanged, including import `errors`, because it has no expected marker.
+
+`contacts.list(email=...)` and `contacts.list(user_id=...)` fall into the server's single-contact branch and produce an empty page because there is no `contacts` array; use `contacts.find_by` instead.
+
+Companies a contact belongs to:
+
+```python
+# List the companies a contact belongs to
+client.contacts.companies(42)
+# Add a company by id (or external_id)
+client.contacts.add_company(42, id=7)
+client.contacts.add_company(42, external_id="acme-1")
+# Remove a company from a contact
+client.contacts.remove_company(42, 7)
+```
+
+## Conversations
+
+```python
+# List conversations (status, order, order_by, page, per_page,
+# updated_since, created_since, starting_after)
+client.conversations.list(status="open", per_page=20, page=1)
+client.conversations.list(order="asc", order_by="updated_at", updated_since=1_700_000_000)
+client.conversations.list(starting_after="opaque-cursor")
+
+# Find, create and delete
+conversation_id = 101
+client.conversations.find(conversation_id)
+client.conversations.create(from_={"email": "ada@example.com"}, body="Hello")
+client.conversations.delete(conversation_id)
+
+# Close, snooze and reopen a conversation
+client.conversations.update(conversation_id, state="closed", teammate_id=9)
+client.conversations.update(
+    conversation_id, state="snoozed", snooze_until=1_800_000_000, teammate_id=9
+)
+client.conversations.update(conversation_id, state="open", teammate_id=9)
+
+# Messages and replies (message_type "reply" or "note")
+client.conversations.messages(conversation_id, per_page=50)
+client.conversations.messages(conversation_id, with_notes=True)
+client.conversations.reply(
+    conversation_id,
+    message_type="reply",
+    from_={"type": "teammate", "teammate_id": 9},
+    body="Hi Ada!",
+)
+client.conversations.reply(
+    conversation_id,
+    message_type="note",
+    from_={"type": "teammate", "teammate_id": 9},
+    body="Follow up next week",
+)
+
+# Assignment and priority
+client.conversations.assign(conversation_id, teammate_id=9, assignee_id=9, assignee_type="teammate")
+client.conversations.unassign(conversation_id, teammate_id=9)  # sends assignee_id: null
+client.conversations.prioritize(conversation_id, teammate_id=9, priority="priority")
+
+# Conversation counts
+client.conversations.counts()
+client.conversations.team_counts()
+client.conversations.teammate_counts()
+
+# Tag and untag a message
+client.conversations.tag(conversation_id, message_id=500, tags="vip, trial")
+# Conversation tags are separate from contact tags: take tag_id from the
+# conversation's "tags", not from tags.list
+client.conversations.untag(conversation_id, message_id=500, tag_id=12)
+```
+
+`from_` maps to the wire key `from` for `conversations.create`, `conversations.update`, `conversations.reply`, `conversations.assign`, `conversations.unassign` and `conversations.prioritize`; a literal dictionary key `"from"` is also preserved. `conversations.unassign` forces `assignee_id` to JSON `null` even if the caller supplied a value, without mutating the caller's dictionary. `conversations.untag` sends a DELETE with a JSON body and `Content-Type: application/json`. `conversations.search` requires OAuth scope or an API key; read-only API keys may call it.
+
+### Search
+
+`conversations.search(filter_query=None, **params)` sends `POST /conversations/search`. The JSON body always contains `filter_query`; `None` becomes `[]`. List options (`page`, `per_page`, `order`, `order_by`, `status`, `updated_since`, `created_since`, `starting_after`) go in the query string. `next_page()` and `auto_paging_iter()` re-POST the exact original body to the link's path and query; they never switch to GET. Foreign link hosts are ignored and resolved to the configured `base_url`, so the token never goes to the link host. POST search is not retried after a 503.
+
+The first argument is `filter_query`; see the API reference for [`filter_query`](https://developers.getgist.com/api/#search-conversations).
+
+#### Sync search example
+
+```python
+import os
+
+from gist_api import Client
+
+filters = [{"criteria": [{"key": "state", "operator": "=", "value": "open"}]}]
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    results = client.conversations.search(filters, per_page=50)
+    print([conversation["id"] for conversation in results])  # [1]
+    following = results.next_page()
+    if following is not None:
+        print([conversation["id"] for conversation in following])  # [2]
+```
+
+#### Async search example
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient
+
+filters = [{"criteria": [{"key": "state", "operator": "=", "value": "open"}]}]
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        results = await client.conversations.search(filters, per_page=50)
+        print([conversation["id"] for conversation in results])  # [1]
+        following = await results.next_page()
+        if following is not None:
+            print([conversation["id"] for conversation in following])  # [2]
+
+
+asyncio.run(main())
+```
+
+## Events
+
+```python
+# List events; event_type: "all" includes built-in events, otherwise custom only
+client.events.list(event_type="all", per_page=50)
+
+# Track an event
+client.events.track(
+    event_name="Clicked Signup Button",
+    email="ada@example.com",
+    properties={"plan": "pro"},
+)
+```
+
+`events.track` is API key only.
+
+## Tags
+
+```python
+# List, create and rename tags
+client.tags.list(per_page=50)
+tag = client.tags.create(name="VIP")
+client.tags.update(tag["id"], name="VIP customers")
+
+# Tag contacts (creates the tag if needed); pass id to use an existing tag
+client.tags.tag_contacts(name="VIP", contacts=[{"email": "ada@example.com"}])
+client.tags.tag_contacts(name="VIP", contacts=[{"id": 42}, {"user_id": "user-123"}], id=727)
+
+# Remove a tag from contacts
+client.tags.untag_contacts(name="VIP", contacts=[{"email": "ada@example.com"}])
+client.tags.untag_contacts(name="VIP", contacts=[{"id": 42}], id=727)
+
+# Delete a tag
+client.tags.delete(tag["id"])
+```
+
+`tags.create` and `tags.update` take keyword-only `name`; `tags.update` sends POST with forced `id` and `name`. `tags.tag_contacts` and `tags.untag_contacts` take keyword-only `name`, a non-empty `contacts` array of objects, and optional `id`; `untag_contacts` forces `untag: true` on string-keyed copies without mutating caller inputs. Tags list metadata is read from `page` when `pages` is absent.
+
+## Subscription types
+
+```python
+client.subscription_types.list()
+client.subscription_types.find(43)
+
+# Subscribe or unsubscribe a contact by email, user_id or contact_id
+client.subscription_types.subscribe(43, email="ada@example.com")
+client.subscription_types.subscribe(43, user_id="user-123")
+client.subscription_types.subscribe(43, contact_id=42)
+client.subscription_types.unsubscribe(43, email="ada@example.com")
+```
+
+`subscription_types.subscribe` forces `subscribed_status: true` and `unsubscribe` forces `subscribed_status: false`. Both return the whole contact hash from the response; they have no expected marker, so HTTP 200 bodies with `errors` are returned unchanged. These operations and `subscription_types.list`/`find` are API key only.
+
+## Segments
+
+```python
+client.segments.list(page=1, per_page=20, include_count=True)
+client.segments.find(7, include_count=True)
+```
+
+## Forms
+
+```python
+client.forms.list(page=1, per_page=20)
+client.forms.find(42161287)
+client.forms.submissions(42161287, page=1, per_page=50, subscription_state="active")
+client.forms.subscribe(
+    42161287,
+    fields={"name": "Ada", "email": "ada@example.com"},
+)
+```
+
+`forms.find` sends `form_id` as a query parameter. `forms.subscribe` accepts a `fields` object containing at least `email` and returns the flat acknowledgement or redirect object including `confirmation_pending`; it has no expected marker so HTTP 200 error bodies are returned unchanged. Forms operations are API key only.
+
+## Campaigns
+
+```python
+client.campaigns.list(page=1, per_page=20)
+client.campaigns.find(39)
+client.campaigns.subscribe(39, email="ada@example.com")
+client.campaigns.subscribe(39, user_id="user-123")
+client.campaigns.unsubscribe(3, email="jane@example.com")
+```
+
+`campaigns.subscribe` forces the positional `id`; `campaigns.unsubscribe` forces `id` and `unsubscribed: true`. Both return the whole response body including the `campaign` wrapper. Campaigns are API key only.
+
+## Teams
+
+```python
+client.teams.list()
+client.teams.find(814865)
+```
+
+Teams are not paginated: the page object has `pages == {}` and `has_next_page` is false. OAuth tokens with `read_teams` and API keys can read teams.
+
+## Teammates
+
+```python
+client.teammates.list()
+client.teammates.find(9539)
+client.teammates.find_by(email="agent@example.com")
+```
+
+When no active teammate matches, `teammates.find` and `teammates.find_by` currently raise `gist_api.ServerError` because the API answers HTTP 500 instead of 404 (known server defect #111) until the API is fixed. The client maps the actual status: a 404 raises `NotFoundError`, while the current 500 raises `ServerError`; there is no blanket exemption for teammate errors. Teams and teammates are not paginated.
+
+## Companies
+
+```python
+# List companies (external_id and domain aren't filters: use find_by)
+client.companies.list(page=1, per_page=20)
+
+# Find by id, external_id or domain
+client.companies.find(7)
+client.companies.find_by(external_id="acme-1")
+client.companies.find_by(domain="acme.com")
+
+# Create or update: matches an existing company by external_id, then domain
+client.companies.create(external_id="acme-1", name="Acme", domain="acme.com")
+
+# Update and delete
+client.companies.update(7, name="Acme Inc")
+client.companies.delete(7)
+
+# List a company's contacts
+client.companies.contacts(7)
+
+# Company properties (custom fields)
+client.company_properties.list()
+client.company_properties.create(name="Monthly Spend", data_type="number", description="MRR in USD")
+```
+
+`companies.list` rejects `external_id` and `domain` locally with `ValueError` pointing to `companies.find_by`; `companies.find_by` requires exactly one non-blank `external_id` or `domain`. `companies.create` upserts by `external_id` then normalised domain and returns the unwrapped company; conflicting identifiers raise plain `ApiError` with status 409. `companies.delete` returns the pre-delete company. Company operations are API key only.
+
+## Notes
+
+```python
+# Notes on a contact
+client.contact_notes.list(42)
+
+# Create a note; author_id is a teammate id
+client.contact_notes.create(42, content="Called about renewal", author_id=9)
+
+# Find, update and delete a note
+client.contact_notes.find(42, 5)
+client.contact_notes.update(42, 5, content="Updated note")
+client.contact_notes.delete(42, 5)
+```
+
+`client.company_notes` takes a company ID the same way:
+
+```python
+client.company_notes.list(7)
+client.company_notes.create(7, content="Renewal is next month", author_id=9)
+client.company_notes.find(7, 3)
+client.company_notes.update(7, 3, content="Renewal moved")
+client.company_notes.delete(7, 3)
+```
+
+Parent IDs are positional and parent-first; errors name the parent (`contact_id` or `company_id`). Notes are API key only.
+
+## Pipelines and stages
+
+```python
+# Pipelines
+client.pipelines.list()
+client.pipelines.find(3)
+client.pipelines.create(
+    name="Sales",
+    stages=[{"name": "Lead", "probability": 10}, {"name": "Won", "probability": 100}],
+)
+client.pipelines.update(3, name="Sales")
+# Deleting a default pipeline raises UnprocessableEntityError; a pipeline with
+# deals raises plain ApiError with status 409
+client.pipelines.delete(3)
+
+# Stages belong to a pipeline
+client.stages.list(3)
+client.stages.find(3, 11)
+client.stages.create(3, name="Demo", probability=50)
+client.stages.update(3, 11, name="Demo booked")
+client.stages.delete(3, 11)
+```
+
+Pipelines and stages are not paginated; list pages have empty metadata. A pipeline with deals raises `ApiError` status 409 with code `not_empty`; deleting the default pipeline or changing won/lost stage fields raises `UnprocessableEntityError`. These operations are API key only.
+
+## Deals
+
+```python
+# List deals (external_id isn't a filter: use find_by)
+client.deals.list(pipeline_id=3, status="open")
+
+# Find by id or external_id
+client.deals.find(21)
+client.deals.find_by(external_id="crm-21")
+
+# Create or update: matches an existing deal by external_id
+client.deals.create(external_id="crm-21", name="Acme renewal", stage_id=11, amount=4990)
+
+# Update and delete
+client.deals.update(21, amount=5000)
+client.deals.delete(21)
+```
+
+`deals.list` rejects `external_id` locally with `ValueError` pointing to `deals.find_by`; `deals.find_by` requires a non-blank `external_id`. A new deal requires `name` and `stage_id`; `amount` defaults to `0`. Updating `contact_ids` replaces the deal's linked contacts, and `custom_properties` merges with `null` deleting keys. Deals are API key only.
+
+## Articles and collections
+
+```python
+# IDs are the slug_id from the API responses
+client.articles.list(status="published")
+client.articles.find("how-to-reset")
+client.articles.search(search_text="refund")
+client.articles.settings()
+
+# Create, update and delete articles; parent_id is the collection's id
+client.articles.create(
+    parent_id="2",
+    translations={
+        "en": {
+            "title": "Refunds",
+            "description": "How refunds work",
+            "html_text": "<p>...</p>",
+            "status": "draft",
+            "author_id": 9,
+        }
+    },
+)
+client.articles.update(
+    "how-to-reset",
+    translations={
+        "en": {
+            "title": "Refund policy",
+            "html_text": "<p>...</p>",
+            "status": "published",
+            "author_id": 9,
+        }
+    },
+)
+client.articles.delete("how-to-reset")  # removes every translation; returns {"message": ...}
+
+# Collections
+client.collections.list()
+client.collections.find("getting-started")
+client.collections.create(
+    translations={
+        "en": {
+            "name": "Billing",
+            "description": "Billing help",
+            "icon": "credit-card",
+        }
+    },
+    parent_collection_id="getting-started",
+)
+# collections.update currently returns HTTP 500 from the API (fixed server-side separately)
+client.collections.update(
+    "getting-started",
+    translations={"en": {"name": "Getting started", "description": "Start here", "icon": "book"}},
+)
+client.collections.delete("getting-started")  # returns {"message": ...}
+```
+
+Until the API is fixed:
+
+- `articles.list` without `status` returns only drafts; pass `status="published"` for published articles.
+- `articles.list(collection_id=...)` raises `gist_api.ServerError` (HTTP 500).
+- The page links of `articles.search` drop `search_text` and other unlisted filters, so `next_page()` and `auto_paging_iter()` return unfiltered results. To work around it, pass page=N explicitly on each `articles.search` call with the original `search_text`.
+- `collections.update` currently returns HTTP 500 on `PATCH /collections/:id` (external-api #97); the smoke script skips it until fixed.
+
+Article and collection IDs are `slug_id` strings; `parent_id` and `secondary_ids` on articles and `parent_collection_id` on collections are collection IDs. Article translations require `title`, `html_text`, `author_id` and default to `status="draft"`; collection translations are locale maps with `name`, `description` and `icon`. `articles.search` uses `GET /articles/search` with `language` (not `locale`) and returns only published articles. Deleting articles or collections returns the whole `{"message": ...}` body. Create/update validation failures sometimes arrive as HTTP 200 with `errors` and raise `UnprocessableEntityError` retaining status 200. Content resources are API key only.
+
+## Assets
+
+```python
+# Upload a file by path; the result has url, content_type and size
+client.assets.upload("cover.png")
+
+# Or pass a readable binary stream and content_type
+with open("cover.png", "rb") as file:
+    client.assets.upload(file, content_type="image/png")
+```
+
+`assets.upload(file, filename=None, content_type=None)` accepts a path string, `os.PathLike`, or a readable binary stream; `filename` and `content_type` are keyword-only. A path is read once in binary mode and closed by the client; a caller stream is read once to the end and left open. The default filename is the path basename (or the basename of a stream's `.path`/`.name` when available), falling back to `upload`; the default content type is `application/octet-stream`. Multipart headers sanitise CR/LF, quotes (`%22`) and backslashes (`%5C`). The API accepts JPEG, PNG, GIF and WebP files up to 5 MB and sniffs content; an oversized file returns HTTP 413 as plain `ApiError`. Uploads are POSTs and are not retried after a 503 or read timeout. Assets are API key only.
+
+## News
+
+```python
+# News centers
+client.news_centers.list()
+client.news_centers.find(1)
+
+# News items in a news center
+client.news_items.list(1, status="live")
+client.news_items.find(1, 4)
+# cover_image_url can be an assets.upload url
+client.news_items.create(
+    1,
+    author_id=9,
+    status="draft",
+    translations={"en": {"title": "New reports", "content": "<p>...</p>"}},
+)
+client.news_items.update(1, 4, translations={"en": {"title": "Updated reports"}})
+client.news_items.delete(1, 4)
+```
+
+News centers are not paginated. News item status transitions are server-validated (`draft`, `live`, `paused`); deletes return the whole `{"message": ...}` body. News operations are API key only.
+
+## Ecommerce
+
+```python
+# client.ecommerce groups the ecommerce resources. Stores are identified by the
+# store_id the API returns; customers, products, variants, categories and orders
+# by the ids you send when you create them. Only stores can be listed, and only
+# carts can be deleted.
+store = client.ecommerce.stores.create(
+    name="Acme Store", domain="https://shop.acme.com", currency_code="USD"
+)
+store_id = store["store_id"]
+client.ecommerce.stores.list()
+client.ecommerce.stores.find(store_id)
+client.ecommerce.stores.update(store_id, name="Acme")
+
+client.ecommerce.customers.create(
+    store_id, customer_id="c1", email_address="ada@example.com", first_name="Ada"
+)
+client.ecommerce.customers.find(store_id, "c1")
+client.ecommerce.customers.update(store_id, "c1", last_name="Lovelace")
+
+client.ecommerce.categories.create(store_id, category_id="cat1", name="Widgets")
+client.ecommerce.categories.find(store_id, "cat1")
+client.ecommerce.categories.update(store_id, "cat1", name="Widgets and gadgets")
+
+client.ecommerce.products.create(store_id, product_id="p1", title="Widget", price=1000)
+client.ecommerce.products.find(store_id, "p1")
+client.ecommerce.products.update(store_id, "p1", price=1200)
+
+client.ecommerce.variants.create(
+    store_id, "p1", product_variant_id="v1", title="Large widget", price=1200
+)
+client.ecommerce.variants.find(store_id, "p1", "v1")
+client.ecommerce.variants.update(store_id, "p1", "v1", price=1300)
+
+line_items = [{"product_id": "p1", "product_variant_id": "v1", "quantity": 1, "price": 1200}]
+
+# Create or replace the customer's active cart, then remove it
+client.ecommerce.carts.create(
+    store_id,
+    "c1",
+    currency_code="USD",
+    order_total=1200,
+    line_items=line_items,
+    checkout_url="https://shop.acme.com/cart",
+)
+client.ecommerce.carts.delete(store_id, "c1")
+
+# Orders need processed_at; updates must send line_items too
+client.ecommerce.orders.create(
+    store_id,
+    order_id="o1",
+    customer_id="c1",
+    currency_code="USD",
+    order_total=1200,
+    financial_status="pending",
+    processed_at="2026-12-18T10:00:00",
+    line_items=line_items,
+)
+client.ecommerce.orders.update(store_id, "o1", financial_status="paid", line_items=line_items)
+```
+
+`client.ecommerce` is a namespace with seven resource readers (`stores`, `customers`, `orders`, `products`, `variants`, `categories`, `carts`). `ecommerce.stores` is the only list method and list pages have empty metadata; only carts can be deleted, at `DELETE /ecommerce/stores/:store_id/customers/:customer_id/cart`. Order updates must include `line_items` too. Ecommerce operations are API key only.
+
+## Workspace
+
+```python
+client.token_info()
+# => {"workspace_id": "abcd1234", "token_type": "Bearer", "expires_in": 0}
+```
+
+The workspace comes from the authenticated token; there is no public workspace ID or secret parameter. Any valid token, including OAuth and read-only API keys, can call `token_info`. The expected marker is `workspace_id`; a 200 body with `errors` but no `workspace_id` raises `UnprocessableEntityError`.
+
+## Pagination
+
+List methods return a `List` (sync) or `AsyncList` (async), which wraps the records from **one page**. The page holds a snapshot of the records array and the pagination metadata from the response (`pages`, falling back to `page`, otherwise `{}`). Unpaginated endpoints still return a page object with `pages == {}` and `has_next_page` false.
+
+A page supports ordinary iteration (never fetches another page), `len(page)` and `page.size`, indexing (`page[0]`), `page.to_list()`, `page.pages`, `page.has_next_page`, explicit `page.next_page()`, and lazy `page.auto_paging_iter()`.
+
+- Ordinary iteration, length, indexing and reading metadata never perform network I/O.
+- `next_page()` returns `None` when there is no non-empty string `next` link; otherwise it fetches exactly one page and returns a new page of the same type. Await it for `AsyncList`.
+- `auto_paging_iter()` starts with the current page's records and lazily fetches later pages as iteration advances. It stops when there is no next link or a link repeats; stopping or cancelling iteration does not prefetch. Sync returns an iterator; async returns an async iterator and is consumed with `async for`.
+- Links accept relative links and absolute `http`/`https` links. Invalid or unsupported links (for example `mailto:` or opaque schemes) raise `gist_api.Error` before any request. Only the link's path and query are used on the configured `base_url`; the link's host, userinfo and scheme are ignored, so a token is never sent to a foreign host. The configured base path prefix is preserved exactly once. `next_page()` and auto-paging use the same retry, error, marker and parsing rules as direct calls; list page fetches expect the records key, so an HTTP 200 `errors` body raises `UnprocessableEntityError`.
+
+### Sync pagination example
+
+```python
+import os
+
+from gist_api import Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    page = client.contacts.list(per_page=1)
+    print([contact["id"] for contact in page])  # [1]
+    print(len(page), page.has_next_page)  # 1 True
+
+    following = page.next_page()
+    if following is not None:
+        print([contact["id"] for contact in following])  # [2]
+```
+
+### Auto-paging example
+
+```python
+import os
+
+from gist_api import Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    page = client.contacts.list(per_page=1)
+    print([contact["id"] for contact in page.auto_paging_iter()])  # [1, 2]
+```
+
+### Async pagination example
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        page = await client.contacts.list(per_page=1)
+        print([contact["id"] for contact in page])  # [1]
+        print(len(page), page.has_next_page)  # 1 True
+
+        following = await page.next_page()
+        if following is not None:
+            print([contact["id"] for contact in following])  # [2]
+
+
+asyncio.run(main())
+```
+
+### Async auto-paging example
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        page = await client.contacts.list(per_page=1)
+        ids = [contact["id"] async for contact in page.auto_paging_iter()]
+        print(ids)  # [1, 2]
+
+
+asyncio.run(main())
+```
+
+### Conversations cursor
+
+`conversations.list` accepts `starting_after` for cursor pagination. Send the same `order` and `order_by` with every request; cursors only work with `order_by="updated_at"` or `order_by="created_at"`. When more rows exist, `pages` can include `starting_after` (the next cursor) alongside `next`:
+
+```python
+params = {"order": "asc", "order_by": "updated_at", "updated_since": 1_700_000_000}
+while True:
+    conversations = client.conversations.list(**params)
+    for conversation in conversations:
+        print(conversation["id"])
+
+    cursor = conversations.pages.get("starting_after")
+    if not cursor:
+        break
+    params["starting_after"] = cursor
+```
+
+`next_page()` and `auto_paging_iter()` also work for conversations because they follow `pages["next"]`, which already carries the cursor and filters. Invalid or mismatched cursor queries return HTTP 400 `BadRequestError` with the server message. `conversations.search` preserves its POST body across pages; see [Search](#search).
+
+## Errors
+
+All SDK errors inherit from `gist_api.Error`; local misuse arguments raise `ValueError` or `TypeError` and are not SDK errors.
+
+| Class | HTTP status | Notes |
+| --- | --- | --- |
+| `gist_api.Error` | — | Base class for all SDK errors. |
+| `gist_api.ApiError` | any non-2xx | Base API error class; other statuses including 409, 413 and 3xx raise it directly. Exposes `status`, `headers` (lowercase keys), `body`, `errors` (only dictionary entries), `code` and `message`. |
+| `gist_api.BadRequestError` | 400 | |
+| `gist_api.AuthenticationError` | 401 | Invalid token, or an OAuth token on a resource it cannot access. |
+| `gist_api.PermissionError` | 403 | Also raised when a read-only API key attempts a write other than `conversations.search`. |
+| `gist_api.NotFoundError` | 404 | |
+| `gist_api.UnprocessableEntityError` | 422, or 200 with `errors` | Also raised when the API answers HTTP 200 with an `errors` list instead of the expected record or list key (`status` stays 200). |
+| `gist_api.RateLimitError` | 429 | Adds `limit` and `reset_at` parsed from `X-RateLimit-Limit` and `X-RateLimit-Reset`; invalid or absent values yield `None`. `reset_at` is a timezone-aware UTC `datetime`. |
+| `gist_api.ServerError` | 5xx | |
+| `gist_api.ConnectionError` | — | Timeouts, refused connections, DNS and TLS failures; the original exception is available as `cause` and `__cause__`. |
+
+Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record or list key and gets that instead, it raises `UnprocessableEntityError` whose message is the first error message in the body, or `The API returned errors with HTTP 200` when the body has none. The presence of the expected key wins even if `errors` is also present. Whole-body methods without a marker (`contacts.batch_status`, `subscription_types.subscribe`, `subscription_types.unsubscribe`, `forms.subscribe`, `campaigns.subscribe`, `campaigns.unsubscribe`) return such bodies unchanged. Whole-body marker operations (`client.token_info` expects `workspace_id`, `contacts.batch_create` expects `batch_id`, and deletes of articles, collections and news items expect `message`) raise the same `UnprocessableEntityError`.
+
+Error messages use the first structured error's `code` and `message`, then the first usable string when there are no structured errors, then top-level `message`, top-level `error`, and finally `HTTP <status>` (or `The API returned errors with HTTP <status>` for HTTP 200 error bodies). Non-JSON error bodies preserve the raw body and fallback status message. An empty 2xx response returns `None` before list wrapping (an empty page for list methods); invalid nonempty JSON in a 2xx response raises plain `ApiError` with message `Invalid JSON in response (HTTP <status>)` and is not retried. Non-object 2xx JSON is returned unchanged or wraps as an empty page, never as a field error.
+
+Misuse raises `ValueError` for invalid values (a null or blank ID, a null parent ID such as `contact_id is required`, `find_by` with zero or two identifiers, invalid client options) and `TypeError` for wrong types or call signatures.
+
+```python
+from gist_api import ApiError, ConnectionError, NotFoundError, RateLimitError
+
+try:
+    client.contacts.find(42)
+except NotFoundError as error:
+    print(f"Contact not found (HTTP {error.status}): {error.message}")
+except RateLimitError as error:
+    print(f"Rate limited; limit={error.limit} reset_at={error.reset_at}")
+except ApiError as error:
+    print(f"API error (HTTP {error.status}): {error.message} code={error.code}")
+except ConnectionError as error:
+    print(f"Could not reach Gist: {error.message} (caused by {type(error.cause).__name__})")
+```
+
+## Retries
+
+The client makes up to `max_retries` extra attempts (default `2`; `0` disables retries). All retry reasons in a call share one attempt budget, so a call makes at most `max_retries + 1` total attempts; after the last attempt the final error is raised. Hidden transport retries are disabled (`httpx.HTTPTransport(retries=0)`).
+
+- **429 on any method** waits until the `X-RateLimit-Reset` timestamp when it is in the future, capped at 10 seconds; without that header, or when the timestamp is invalid or in the past, it uses the exponential fallback (1 second, 2 seconds, 4, 8, then capped at 10 seconds).
+- **Connection never established** (open/connect timeout, refused connection, DNS failure, host unreachable during connect) on any method retries with backoff `0.5 s × 2^attempt` plus up to 25% positive jitter, capped at 10 seconds.
+- **GET only** retries failures after the connection is open (read timeouts, connection resets, malformed or truncated responses, post-connect TLS errors) and `502`, `503` or `504` responses, with the same `0.5 s` exponential backoff and cap.
+- **TLS handshake or certificate verification failures while connecting** are never retried.
+- **POST, PATCH and DELETE are never retried** after the request may have reached the server: read timeouts, resets, lost responses and `502`, `503` or `504` raise immediately (a POST that gets 503 makes exactly one request, including uploads). `500` and other `4xx` responses are never retried; neither are 2xx invalid JSON or 2xx error bodies, or 3xx responses.
+
+## Supported Python versions
+
+Python 3.10 and later, tested in CI on 3.10, 3.14 and 3.15. The only direct runtime dependency is `httpx`. The full public surface is typed and `mypy --strict` runs against `src`; `gist_api` ships a `py.typed` marker.
+
+## Development
+
+```sh
+uv sync --locked
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy --strict src
+uv run pytest
+uv run python scripts/parity.py
+uv build
+uv run python scripts/release.py inspect-dist dist
+```
+
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (130 operations and 442 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+
+The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
+
+```sh
+GIST_API_KEY=your-demo-key uv run python scripts/smoke.py
+```
+
+Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for the smoke process; never use the internal workspace key. The script calls `token_info` first and aborts before any mutation unless `workspace_id` equals `4uowcpnl`. It combines the lifecycle checks, uses unique `t3test-<run>-<case>` names and example.com emails, records counts, record IDs and skip reasons without credentials or customer data, and requires zero failures. It skips only `collections.update` until external-api #97 is fixed and the same data-dependent skips as the reference suite when prerequisites are absent; a failed prerequisite remains a failure. Teammate HTTP 500 (#111) gets no blanket exemption.
+
+## Releasing
+
+1. Update the version in `pyproject.toml` and `src/gist_api/_version.py`, and add a matching dated section to `CHANGELOG.md`, for example `## 1.0.1 (2026-12-18)`. Undated, unreleased, empty or duplicate sections are rejected.
+2. Merge the change to the default branch (`main`).
+3. The owner pushes a tag matching the version (`vX.Y.Z`), for example `git tag v1.0.1 && git push origin v1.0.1`. Never push, tag or publish without the owner's explicit authorization.
+
+The `.github/workflows/release.yml` workflow runs the offline release guard (`scripts/release.py check --tag "$GITHUB_REF_NAME" --notes-file notes.md`), which checks the exact tag against both the package and source versions and the dated changelog, and extracts only the matching changelog notes. It then runs the locked test matrix, Ruff lint and format checks, `mypy --strict src`, standalone parity and pytest on Python 3.10, 3.14 and 3.15, builds the wheel and source archive, inspects their allowlisted contents (library files, `py.typed`, README, CHANGELOG, LICENSE and required distribution metadata only; no scripts, tests, caches, secrets or workspace files), and installs the wheel in a clean environment to confirm the package version and the public clients and page types. The publish job uploads the checked artifacts to PyPI using trusted publishing (OIDC, no API key) with least privilege, and the final job creates the GitHub release from the extracted notes.
+
+One-time setup: on PyPI add a trusted publisher for the `gist-api` package with repository `gistplatform/gist-api-python`, workflow `release.yml`, and no environment. Local guard checks and offline release tests:
+
+```sh
+uv run python scripts/release.py check --tag v1.0.0
+uv run pytest -q tests/test_release.py tests/test_readme.py
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
