@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import os
 import re
 import sys
 import tarfile
@@ -14,29 +13,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-
-try:  # pragma: no cover - hatchling is installed only in the isolated build environment
-    from hatchling.builders.hooks.plugin.interface import BuildHookInterface
-except ImportError:  # pragma: no cover
-
-    class BuildHookInterface:  # type: ignore[no-redef]
-        pass
-
-
-class CustomBuildHook(BuildHookInterface):
-    """Keep hatchling from force-including the repository .gitignore in the sdist."""
-
-    PLUGIN_NAME = "custom"
-
-    def initialize(self, version: str, build_data: dict[str, Any]) -> None:
-        force_include = build_data.get("force_include")
-        if isinstance(force_include, dict):
-            for source in list(force_include):
-                if os.path.basename(source) == ".gitignore":
-                    force_include.pop(source)
 
 
 class ReleaseError(Exception):

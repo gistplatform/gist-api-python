@@ -349,7 +349,7 @@ def test_pyproject_distribution_metadata_and_allowlists() -> None:
     assert "README.md" in text.split("[tool.hatch.build.targets.sdist]", 1)[1]
     assert "CHANGELOG.md" in text.split("[tool.hatch.build.targets.sdist]", 1)[1]
     assert "LICENSE" in text.split("[tool.hatch.build.targets.sdist]", 1)[1]
-    assert "scripts/release.py" in text.split("[tool.hatch.build.targets.sdist]", 1)[1]
+    assert "scripts/sdist_hook.py" in text.split("[tool.hatch.build.targets.sdist]", 1)[1]
 
 
 def test_license_and_changelog_match_release() -> None:
