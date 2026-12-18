@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gist-api"
+version = "1.0.0"
+description = "Official Python client for the Gist REST API"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "respx>=0.21",
+    "mypy>=1.10",
+    "ruff>=0.6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gist_api"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/gist_api", "pyproject.toml"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+markers = [
+    "case(id): contract behavioural case or rule ID",
+    "operation(name): public operation exercised",
+]

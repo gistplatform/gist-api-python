@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any, cast
+
+from ._validation import DEFAULT_BASE_URL
+from .resources.teams import AsyncTeams, Teams
+from .transport import AsyncTransport, Transport
+
+
+class Client:
+    """Synchronous client for the Gist REST API."""
+
+    DEFAULT_BASE_URL = DEFAULT_BASE_URL
+
+    def __init__(
+        self,
+        access_token: str,
+        base_url: str = DEFAULT_BASE_URL,
+        open_timeout: float = 5,
+        read_timeout: float = 30,
+        max_retries: int = 2,
+        *,
+        pause: Callable[[float], None] | None = None,
+        clock: Callable[[], float] | None = None,
+        uniform: Callable[[float, float], float] | None = None,
+    ) -> None:
+        self._transport = Transport(
+            access_token=access_token,
+            base_url=base_url,
+            open_timeout=open_timeout,
+            read_timeout=read_timeout,
+            max_retries=max_retries,
+            pause=pause,
+            clock=clock,
+            uniform=uniform,
+        )
+        self.teams = Teams(self._transport)
+
+    @property
+    def base_url(self) -> str:
+        return self._transport.base_url
+
+    def __repr__(self) -> str:
+        return f'<{type(self).__name__} base_url="{self.base_url}">'
+
+    def close(self) -> None:
+        self._transport.close()
+
+    def __enter__(self) -> Client:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def token_info(self) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._transport.request("GET", "/token/info", expect="workspace_id"),
+        )
+
+
+class AsyncClient:
+    """Asynchronous client for the Gist REST API."""
+
+    DEFAULT_BASE_URL = DEFAULT_BASE_URL
+
+    def __init__(
+        self,
+        access_token: str,
+        base_url: str = DEFAULT_BASE_URL,
+        open_timeout: float = 5,
+        read_timeout: float = 30,
+        max_retries: int = 2,
+        *,
+        pause: Callable[[float], Awaitable[None]] | None = None,
+        clock: Callable[[], float] | None = None,
+        uniform: Callable[[float, float], float] | None = None,
+    ) -> None:
+        self._transport = AsyncTransport(
+            access_token=access_token,
+            base_url=base_url,
+            open_timeout=open_timeout,
+            read_timeout=read_timeout,
+            max_retries=max_retries,
+            pause=pause,
+            clock=clock,
+            uniform=uniform,
+        )
+        self.teams = AsyncTeams(self._transport)
+
+    @property
+    def base_url(self) -> str:
+        return self._transport.base_url
+
+    def __repr__(self) -> str:
+        return f'<{type(self).__name__} base_url="{self.base_url}">'
+
+    async def aclose(self) -> None:
+        await self._transport.aclose()
+
+    async def __aenter__(self) -> AsyncClient:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        await self.aclose()
+
+    async def token_info(self) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._transport.request("GET", "/token/info", expect="workspace_id"),
+        )
