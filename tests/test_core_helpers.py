@@ -79,7 +79,8 @@ def test_attributes_keywords_win_from_translation_and_inputs_stay_unchanged(mode
     attrs = {"from": sender, "name": "Original", 3: "three", "from_": "literal"}
     kwargs = {"name": "Winner", "from_": {"email": "ada@example.com"}}
 
-    merged = merge_attributes(attrs, kwargs)
+    assert merge_attributes({}, {"from_": "literal"}) == {"from_": "literal"}
+    merged = merge_attributes(attrs, kwargs, sender=True)
 
     assert merged == {
         "from": {"email": "ada@example.com"},

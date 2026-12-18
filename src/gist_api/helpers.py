@@ -110,11 +110,11 @@ def reject_lookup_params(params: Mapping[str, Any], names: Sequence[str], instea
 
 
 def merge_attributes(
-    attrs: object | None = None, kwargs: Mapping[str, Any] | None = None
+    attrs: object | None = None, kwargs: Mapping[str, Any] | None = None, *, sender: bool = False
 ) -> dict[str, Any]:
     """Merge positional attrs and keywords, with keywords winning.
 
-    Top-level keys are stringified. Keyword ``from_`` maps to wire key ``from``;
+    Top-level keys are stringified. Only a sender keyword ``from_`` maps to wire key ``from``;
     literal dictionary keys are preserved. Nested values are not copied or changed.
     """
 
@@ -126,7 +126,7 @@ def merge_attributes(
         raise TypeError("attributes must be a mapping")
 
     for key, value in (kwargs or {}).items():
-        wire_key = "from" if key == "from_" else str(key)
+        wire_key = "from" if sender and key == "from_" else str(key)
         result[wire_key] = value
     return result
 

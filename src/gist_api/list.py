@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+from copy import deepcopy
 from typing import Any, Protocol, overload
 
 from .helpers import extract_pages, extract_records
@@ -51,7 +52,7 @@ class List:
         self._transport = transport
         self._records_key = records_key
         self._method = _normalize_method(method)
-        self._request_body = request_body
+        self._request_body = deepcopy(request_body)
         self._records = extract_records(body, records_key)
         self._pages = extract_pages(body)
 
@@ -146,7 +147,7 @@ class AsyncList:
         self._transport = transport
         self._records_key = records_key
         self._method = _normalize_method(method)
-        self._request_body = request_body
+        self._request_body = deepcopy(request_body)
         self._records = extract_records(body, records_key)
         self._pages = extract_pages(body)
 
@@ -165,6 +166,9 @@ class AsyncList:
 
     def __len__(self) -> int:
         return len(self._records)
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._records)
 
     def __aiter__(self) -> AsyncIterator[Any]:
         async def iterate() -> AsyncIterator[Any]:

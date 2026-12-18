@@ -722,3 +722,21 @@ def test_unparseable_pagination_link_raises_error_without_leaking_token(
             run(page.next_page())
 
         assert "tok" not in str(exc_info.value)
+
+
+def test_page_snapshots_request_and_supports_local_iteration(mode, run):
+    transport = _make_transport(mode, {"/next": {"items": []}})
+    body = {"filter_query": [{"value": "open"}]}
+    page = _make_page(
+        mode,
+        transport,
+        {"items": [1], "pages": {"next": "/next"}},
+        "items",
+        method="POST",
+        request_body=body,
+    )
+    body["filter_query"][0]["value"] = "closed"
+    assert list(page) == [1]
+    assert transport.calls == []
+    run(page.next_page())
+    assert transport.calls == [("/next", "POST", {"filter_query": [{"value": "open"}]}, "items")]
