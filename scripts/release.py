@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release guard and distribution checks for gist-api."""
+"""Release guard and distribution checks for gist-sdk."""
 
 from __future__ import annotations
 
@@ -165,8 +165,8 @@ def _check_metadata(text: str, version: str, label: str) -> None:
             continue
         key, value = line.split(":", 1)
         headers.setdefault(key.strip().lower(), []).append(value.strip())
-    if headers.get("name") != ["gist-api"]:
-        raise ReleaseError(f"{label} metadata must name the package gist-api")
+    if headers.get("name") != ["gist-sdk"]:
+        raise ReleaseError(f"{label} metadata must name the package gist-sdk")
     if headers.get("version") != [version]:
         raise ReleaseError(f"{label} metadata version must be {version}")
     if headers.get("requires-python") != [">=3.10"]:
@@ -200,9 +200,9 @@ def _is_library_file(prefix: str, name: str) -> bool:
 
 def _inspect_wheel(path: Path, version: str) -> None:
     label = path.name
-    if label != f"gist_api-{version}-py3-none-any.whl":
+    if label != f"gist_sdk-{version}-py3-none-any.whl":
         raise ReleaseError(f"unexpected wheel filename {label}")
-    dist_info = f"gist_api-{version}.dist-info/"
+    dist_info = f"gist_sdk-{version}.dist-info/"
     try:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
@@ -241,9 +241,9 @@ def _inspect_wheel(path: Path, version: str) -> None:
 
 def _inspect_sdist(path: Path, version: str) -> None:
     label = path.name
-    if label != f"gist_api-{version}.tar.gz":
+    if label != f"gist_sdk-{version}.tar.gz":
         raise ReleaseError(f"unexpected source archive filename {label}")
-    prefix = f"gist_api-{version}/"
+    prefix = f"gist_sdk-{version}/"
     entries: set[str] = set()
     pkg_info: str | None = None
     try:
@@ -301,8 +301,8 @@ def inspect_distributions(dist_dir: Path, root: Path = ROOT) -> list[str]:
     version = project_version
     if not directory.is_dir():
         raise ReleaseError(f"distribution directory not found: {directory}")
-    wheel_name = f"gist_api-{version}-py3-none-any.whl"
-    sdist_name = f"gist_api-{version}.tar.gz"
+    wheel_name = f"gist_sdk-{version}-py3-none-any.whl"
+    sdist_name = f"gist_sdk-{version}.tar.gz"
     actual = sorted(
         entry.name
         for entry in directory.iterdir()
