@@ -13,15 +13,13 @@ import pytest
 import respx
 
 from gist_api import ServerError, UnprocessableEntityError
-from gist_api.resources.assets import Assets, AsyncAssets
 
 ASSET = {"url": "https://cdn.getgist.com/a.png", "content_type": "image/png", "size": 3}
 
 
 @pytest.fixture
 def assets(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Assets if mode == "sync" else AsyncAssets)(client._transport)
+    return make_client(access_token="tok").assets
 
 
 def _asset_response(status: int = 201) -> httpx.Response:
@@ -300,7 +298,7 @@ def test_assets_upload_replays_same_multipart_body_on_429_without_rereading_stre
             pauses.append(seconds)
 
     client = make_client(access_token="tok", pause=pause, max_retries=2)
-    resource = (Assets if mode == "sync" else AsyncAssets)(client._transport)
+    resource = client.assets
 
     class CountingStream:
         def __init__(self, data: bytes) -> None:
@@ -361,3 +359,12 @@ def test_assets_upload_reads_stream_off_event_loop_in_async_mode(
         assert read_threads[0] is not threading.main_thread()
     else:
         assert read_threads[0] is threading.main_thread()
+
+
+@pytest.mark.parametrize("options", [{}, {"filename": 42}, {"content_type": 42}])
+def test_upload_invalid_input(assets, run, respx_mock, options):
+    stream = io.BytesIO(b"image") if options else io.StringIO("text")
+    with pytest.raises(TypeError):
+        run(assets.upload(stream, **options))
+    assert not stream.closed
+    assert not respx_mock.calls

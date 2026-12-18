@@ -3,9 +3,16 @@ from __future__ import annotations
 import asyncio
 import os
 import secrets
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from .base import AsyncBaseResource, BaseResource
+
+
+class _BinaryReader(Protocol):
+    def read(self) -> bytes: ...
+
+
+_Upload = str | os.PathLike[str] | _BinaryReader
 
 
 def _ensure_bytes(data: object) -> bytes:
@@ -13,12 +20,16 @@ def _ensure_bytes(data: object) -> bytes:
         return data
     if isinstance(data, (bytearray, memoryview)):
         return bytes(data)
-    if isinstance(data, str):
-        return data.encode("utf-8")
     raise TypeError("file.read must return bytes")
 
 
-def _read_upload(file: object) -> tuple[bytes, str]:
+def _read_upload(
+    file: _Upload, filename: str | None, content_type: str | None
+) -> tuple[bytes, str]:
+    if filename is not None and not isinstance(filename, str):
+        raise TypeError("filename must be a string")
+    if content_type is not None and not isinstance(content_type, str):
+        raise TypeError("content_type must be a string")
     if isinstance(file, (str, os.PathLike)):
         path_value = os.fspath(file)
         with open(path_value, "rb") as stream:
@@ -29,9 +40,9 @@ def _read_upload(file: object) -> tuple[bytes, str]:
     if callable(read):
         data = _ensure_bytes(read())
         for attribute in ("path", "name"):
-            path_value = getattr(file, attribute, None)
-            if isinstance(path_value, str) and path_value != "":
-                return data, os.path.basename(path_value)
+            stream_name = getattr(file, attribute, None)
+            if isinstance(stream_name, str) and stream_name != "":
+                return data, os.path.basename(stream_name)
         return data, "upload"
 
     raise TypeError("file must be an IO or a path")
@@ -86,12 +97,12 @@ def _prepare_multipart(
 class Assets(BaseResource):
     def upload(
         self,
-        file: object,
+        file: _Upload,
         *,
         filename: str | None = None,
         content_type: str | None = None,
     ) -> dict[str, Any]:
-        data, default_filename = _read_upload(file)
+        data, default_filename = _read_upload(file, filename, content_type)
         body, header_content_type = _prepare_multipart(
             data, default_filename, filename, content_type
         )
@@ -109,12 +120,12 @@ class Assets(BaseResource):
 class AsyncAssets(AsyncBaseResource):
     async def upload(
         self,
-        file: object,
+        file: _Upload,
         *,
         filename: str | None = None,
         content_type: str | None = None,
     ) -> dict[str, Any]:
-        data, default_filename = await asyncio.to_thread(_read_upload, file)
+        data, default_filename = await asyncio.to_thread(_read_upload, file, filename, content_type)
         body, header_content_type = _prepare_multipart(
             data, default_filename, filename, content_type
         )

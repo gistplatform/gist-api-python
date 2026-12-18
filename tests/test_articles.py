@@ -10,13 +10,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List, UnprocessableEntityError
-from gist_api.resources.articles import Articles, AsyncArticles
 
 
 @pytest.fixture
 def articles(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (Articles if mode == "sync" else AsyncArticles)(client._transport)
+    return make_client(access_token="tok").articles
 
 
 def _expect_json(request: httpx.Request, expected: dict[str, Any]) -> None:

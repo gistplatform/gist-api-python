@@ -4,7 +4,10 @@ from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from ._validation import DEFAULT_BASE_URL
+from .resources.articles import Articles, AsyncArticles
+from .resources.assets import Assets, AsyncAssets
 from .resources.campaigns import AsyncCampaigns, Campaigns
+from .resources.collections import AsyncCollections, Collections
 from .resources.companies import AsyncCompanies, Companies
 from .resources.company_properties import AsyncCompanyProperties, CompanyProperties
 from .resources.contacts import AsyncContacts, Contacts
@@ -13,6 +16,8 @@ from .resources.deals import AsyncDeals, Deals
 from .resources.ecommerce import AsyncEcommerce, Ecommerce
 from .resources.events import AsyncEvents, Events
 from .resources.forms import AsyncForms, Forms
+from .resources.news_centers import AsyncNewsCenters, NewsCenters
+from .resources.news_items import AsyncNewsItems, NewsItems
 from .resources.notes import AsyncNotes, Notes
 from .resources.pipelines import AsyncPipelines, Pipelines
 from .resources.segments import AsyncSegments, Segments
@@ -52,6 +57,11 @@ class Client:
             uniform=uniform,
         )
         self.teams = Teams(self._transport)
+        self.news_items = NewsItems(self._transport)
+        self.news_centers = NewsCenters(self._transport)
+        self.collections = Collections(self._transport)
+        self.assets = Assets(self._transport)
+        self.articles = Articles(self._transport)
         self.conversations = Conversations(self._transport)
         self.contacts = Contacts(self._transport)
         self.ecommerce = Ecommerce(self._transport)
@@ -121,6 +131,11 @@ class AsyncClient:
             uniform=uniform,
         )
         self.teams = AsyncTeams(self._transport)
+        self.news_items = AsyncNewsItems(self._transport)
+        self.news_centers = AsyncNewsCenters(self._transport)
+        self.collections = AsyncCollections(self._transport)
+        self.assets = AsyncAssets(self._transport)
+        self.articles = AsyncArticles(self._transport)
         self.conversations = AsyncConversations(self._transport)
         self.contacts = AsyncContacts(self._transport)
         self.ecommerce = AsyncEcommerce(self._transport)

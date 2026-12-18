@@ -159,3 +159,31 @@ def test_patch_and_delete_check_markers(client, run, respx_mock):
         run(client.conversations.update(7, state="closed"))
     with pytest.raises(UnprocessableEntityError):
         run(client.tags.delete(3))
+
+
+@case("CORE-021")
+def test_extended_resources_built_once(client, mode):
+    for name in (
+        "companies",
+        "company_properties",
+        "contact_notes",
+        "company_notes",
+        "pipelines",
+        "stages",
+        "deals",
+        "articles",
+        "collections",
+        "assets",
+        "news_centers",
+        "news_items",
+        "ecommerce",
+    ):
+        reader = getattr(client, name)
+        expected = (
+            "Notes"
+            if name.endswith("_notes")
+            else "".join(part.title() for part in name.split("_"))
+        )
+        assert type(reader).__name__ == ("Async" if mode == "async" else "") + expected
+        assert reader is getattr(client, name)
+    assert client.contact_notes is not client.company_notes

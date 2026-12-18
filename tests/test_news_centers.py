@@ -8,13 +8,11 @@ import pytest
 import respx
 
 from gist_api import AsyncList, List, UnprocessableEntityError
-from gist_api.resources.news_centers import AsyncNewsCenters, NewsCenters
 
 
 @pytest.fixture
 def news_centers(mode: str, make_client: Callable[..., Any]) -> Any:
-    client = make_client(access_token="tok")
-    return (NewsCenters if mode == "sync" else AsyncNewsCenters)(client._transport)
+    return make_client(access_token="tok").news_centers
 
 
 @pytest.mark.case("RES-213")
