@@ -533,8 +533,6 @@ client.collections.delete("getting-started")  # returns {"message": ...}
 
 Until the API is fixed:
 
-- `articles.list` without `status` returns only drafts; pass `status="published"` for published articles.
-- `articles.list(collection_id=...)` raises `gist_api.ServerError` (HTTP 500).
 - The page links of `articles.search` drop `search_text` and other unlisted filters, so `next_page()` and `auto_paging_iter()` return unfiltered results. To work around it, pass page=N explicitly on each `articles.search` call with the original `search_text`.
 - `collections.update` currently returns HTTP 500 on `PATCH /collections/:id` (external-api #97); the smoke script skips it until fixed.
 
