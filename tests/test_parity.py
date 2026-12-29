@@ -97,12 +97,12 @@ def test_real_inventory_is_complete_and_unique() -> None:
     assert list(inventory.cases) == cases
     assert operations == list(parity.EXPECTED_OPERATIONS)
     assert cases == list(parity.EXPECTED_CASES)
-    assert len(operations) == 183
-    assert len(set(operations)) == 183
-    assert len(cases) == 548
-    assert len(set(cases)) == 548
+    assert len(operations) == 188
+    assert len(set(operations)) == 188
+    assert len(cases) == 558
+    assert len(set(cases)) == 558
     expected_cases = [f"CORE-{index:03d}" for index in range(1, 133)]
-    expected_cases += [f"RES-{index:03d}" for index in range(1, 417)]
+    expected_cases += [f"RES-{index:03d}" for index in range(1, 427)]
     assert set(cases) == set(expected_cases)
     assert {
         "client.token_info",
@@ -163,6 +163,11 @@ def test_real_inventory_is_complete_and_unique() -> None:
         "posts.find",
         "posts.create",
         "posts.update",
+        "posts.preview",
+        "posts.publish",
+        "posts.unpublish",
+        "posts.status_preview",
+        "posts.change_status",
     } <= set(operations)
 
 
@@ -179,8 +184,8 @@ def test_cli_standalone_real_inventory() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     output = result.stdout
     assert "PARITY OK" in output
-    assert "operations=183/183 sync, 183/183 async" in output
-    assert "cases=548/548 sync, 548/548 async" in output
+    assert "operations=188/188 sync, 188/188 async" in output
+    assert "cases=558/558 sync, 558/558 async" in output
     assert (
         "client.token_info | sync=gist_api.client.Client.token_info | "
         "async=gist_api.client.AsyncClient.token_info |"
@@ -463,6 +468,26 @@ def test_cli_standalone_real_inventory() -> None:
         "async=gist_api.resources.posts.AsyncPosts.update |"
     ) in output
     assert (
+        "posts.preview | sync=gist_api.resources.posts.Posts.preview | "
+        "async=gist_api.resources.posts.AsyncPosts.preview |"
+    ) in output
+    assert (
+        "posts.publish | sync=gist_api.resources.posts.Posts.publish | "
+        "async=gist_api.resources.posts.AsyncPosts.publish |"
+    ) in output
+    assert (
+        "posts.unpublish | sync=gist_api.resources.posts.Posts.unpublish | "
+        "async=gist_api.resources.posts.AsyncPosts.unpublish |"
+    ) in output
+    assert (
+        "posts.status_preview | sync=gist_api.resources.posts.Posts.status_preview | "
+        "async=gist_api.resources.posts.AsyncPosts.status_preview |"
+    ) in output
+    assert (
+        "posts.change_status | sync=gist_api.resources.posts.Posts.change_status | "
+        "async=gist_api.resources.posts.AsyncPosts.change_status |"
+    ) in output
+    assert (
         "tests/test_tickets.py::"
         "test_tickets_create_posts_customer_ticket_with_contact_message_actor_and_fields[sync]"
     ) in output
@@ -641,6 +666,16 @@ def test_cli_standalone_real_inventory() -> None:
         "test_posts_create_covers_duplicates_validation_permissions_and_write_retries",
         "test_posts_update_replaces_full_versioned_draft_and_unwraps_updated_post_envelope",
         "test_posts_update_covers_explicit_nulls_validation_permissions_and_retries",
+        "test_posts_preview_previews_versioned_status_and_unwraps_review_without_publishing",
+        "test_posts_preview_validates_inputs_encodes_ids_permissions_and_write_retries",
+        "test_posts_publish_publishes_reviewed_version_and_unwraps_published_post",
+        "test_posts_publish_rejects_stale_reviews_and_versions_validates_permissions_and_retries",
+        "test_posts_unpublish_sends_only_version_and_unwraps_unpublished_post",
+        "test_posts_unpublish_validates_inputs_permissions_and_never_retries_uncertain_delivery",
+        "test_posts_status_preview_preserves_false_update_both_and_unwraps_preview",
+        "test_posts_status_preview_validates_update_both_permissions_and_write_retries",
+        "test_posts_change_status_applies_caller_approved_review_and_unwraps_updated_post",
+        "test_posts_change_status_rejects_missing_or_stale_reviews_versions_permissions_and_retries",
     ):
         assert f"tests/test_posts.py::{name}[sync]" in output
         assert f"tests/test_posts.py::{name}[async]" in output
@@ -682,11 +717,11 @@ def test_duplicate_contract_entries_rejected(
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
-        ("missing_operation", "missing operations: posts.update"),
+        ("missing_operation", "missing operations: posts.change_status"),
         ("stale_operation", "unexpected operations: help_center.search"),
         ("reordered_operations", "operation order differs from expected inventory"),
-        ("missing_case", "missing cases: RES-416"),
-        ("extra_case", "unexpected cases: RES-417"),
+        ("missing_case", "missing cases: RES-426"),
+        ("extra_case", "unexpected cases: RES-427"),
         ("reordered_cases", "case order differs from expected inventory"),
     ],
 )
@@ -704,7 +739,7 @@ def test_inventory_rejects_missing_stale_or_reordered_entries(
     elif mutate == "missing_case":
         cases = cases[:-1]
     elif mutate == "extra_case":
-        cases = cases + ["RES-417"]
+        cases = cases + ["RES-427"]
     else:
         cases = [cases[1], cases[0], *cases[2:]]
     path = tmp_path / f"{mutate}.json"
@@ -1192,6 +1227,11 @@ def test_missing_async_roadmap_binding_rejected(
         ("find", "posts.find"),
         ("create", "posts.create"),
         ("update", "posts.update"),
+        ("preview", "posts.preview"),
+        ("publish", "posts.publish"),
+        ("unpublish", "posts.unpublish"),
+        ("status_preview", "posts.status_preview"),
+        ("change_status", "posts.change_status"),
     ],
 )
 def test_missing_async_posts_binding_rejected(

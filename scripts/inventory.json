@@ -182,7 +182,12 @@
     "posts.list",
     "posts.find",
     "posts.create",
-    "posts.update"
+    "posts.update",
+    "posts.preview",
+    "posts.publish",
+    "posts.unpublish",
+    "posts.status_preview",
+    "posts.change_status"
   ],
   "cases": [
     "CORE-001",
@@ -732,6 +737,16 @@
     "RES-413",
     "RES-414",
     "RES-415",
-    "RES-416"
+    "RES-416",
+    "RES-417",
+    "RES-418",
+    "RES-419",
+    "RES-420",
+    "RES-421",
+    "RES-422",
+    "RES-423",
+    "RES-424",
+    "RES-425",
+    "RES-426"
   ]
 }

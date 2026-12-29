@@ -157,6 +157,68 @@ README_PRIVATE_CONFLICT = {
         }
     ]
 }
+README_POST_PREVIEW = {
+    "post": README_PRIVATE_POST,
+    "status": "planned",
+    "idea_status": "open",
+    "audience": {
+        "news_center_id": None,
+        "ideas_on": True,
+        "roadmap_on": True,
+        "show_considering": False,
+        "site_live": False,
+    },
+    "names": [],
+    "image_alts": [],
+    "links": [],
+    "images": 0,
+    "review": "post-preview-review-7",
+}
+README_PUBLISHED_POST = {
+    **README_PRIVATE_POST,
+    "state": "published",
+    "version": 3,
+    "live": dict(README_PRIVATE_POST["draft"]),
+}
+README_UNPUBLISHED_POST = {
+    "id": 9,
+    "idea_id": 61,
+    "state": "unpublished",
+    "version": 5,
+    "status": "planned",
+    "draft": dict(README_PRIVATE_POST["draft"]),
+    "live": dict(README_PRIVATE_POST["draft"]),
+    "votes": 4,
+}
+README_STATUS_PREVIEW = {
+    "topic_id": 57,
+    "idea": "planned",
+    "next_idea": "planned",
+    "post": "in_progress",
+    "next_post": "planned",
+    "state": "published",
+    "live_title": "Scheduled exports",
+    "can_update_both": True,
+    "notification": "followers",
+    "review": "status-preview-review-8",
+    "stops_release": False,
+    "shared_release": False,
+}
+README_CHANGED_POST = {
+    "id": 8,
+    "idea_id": 57,
+    "state": "published",
+    "version": 5,
+    "status": "planned",
+    "draft": dict(README_PRIVATE_POST["draft"]),
+    "live": dict(README_PRIVATE_POST["draft"]),
+    "votes": 8,
+}
+POST_PREVIEW_OUTPUT = "preview: Export filtered report planned open True 0 True"
+STATUS_PREVIEW_OUTPUT = (
+    "status preview: planned -> planned post: in_progress -> planned published True followers"
+)
+STALE_REVIEW_OUTPUT = "Review is stale (409); stop and preview again for new approval."
 
 REQUIRED_HEADINGS = (
     "Installation",
@@ -368,6 +430,12 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "posts.find",
         "posts.create",
         "posts.update",
+        "posts.preview",
+        "posts.publish",
+        "posts.unpublish",
+        "posts.status_preview",
+        "posts.change_status",
+        "never infers approval",
         "private posts",
         "Feedback access denied",
         "This API key is read only",
@@ -406,7 +474,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "skip_notifications=False",
         "archived=True",
         "update_both=False",
-        "183 operations and 548 contract cases",
+        "188 operations and 558 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -1575,6 +1643,235 @@ def test_readme_private_posts_examples_run_both_modes(
         }
         for call in mock.calls
     )
+
+
+def run_posts_publication_example(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+    answers: tuple[str, str],
+    publish_response: httpx.Response | None = None,
+    change_response: httpx.Response | None = None,
+) -> tuple[str, Any, Any, Any, Any, Any, list[str]]:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    prompts: list[str] = []
+    pending = iter(answers)
+
+    def answer(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(pending)
+
+    monkeypatch.setattr("builtins.input", answer)
+    if publish_response is None:
+        publish_response = httpx.Response(200, json={"post": README_PUBLISHED_POST})
+    if change_response is None:
+        change_response = httpx.Response(200, json={"post": README_CHANGED_POST})
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        preview_route = mock.post("https://api.getgist.com/posts/7/preview").mock(
+            return_value=httpx.Response(200, json={"preview": README_POST_PREVIEW})
+        )
+        publish_route = mock.post("https://api.getgist.com/posts/7/publish").mock(
+            return_value=publish_response
+        )
+        unpublish_route = mock.post("https://api.getgist.com/posts/9/unpublish").mock(
+            return_value=httpx.Response(200, json={"post": README_UNPUBLISHED_POST})
+        )
+        status_preview_route = mock.post("https://api.getgist.com/posts/8/status_preview").mock(
+            return_value=httpx.Response(200, json={"preview": README_STATUS_PREVIEW})
+        )
+        change_route = mock.post("https://api.getgist.com/posts/8/change_status").mock(
+            return_value=change_response
+        )
+        output = run_example(block)
+    return (
+        output,
+        preview_route,
+        publish_route,
+        unpublish_route,
+        status_preview_route,
+        change_route,
+        prompts,
+    )
+
+
+def _assert_post_request(route: Any, expected_path: str, expected: dict[str, Any]) -> None:
+    assert route.call_count == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert request.url.path == expected_path
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert request.headers["content-type"] == "application/json"
+    assert json.loads(request.content) == expected
+
+
+def _assert_no_query(*routes: Any) -> None:
+    assert all("?" not in str(call.request.url) for route in routes for call in route.calls)
+
+
+def _assert_publication_preview_requests(preview_route: Any, status_preview_route: Any) -> None:
+    _assert_post_request(preview_route, "/posts/7/preview", {"version": 2, "status": "planned"})
+    _assert_post_request(
+        status_preview_route,
+        "/posts/8/status_preview",
+        {"version": 4, "status": "planned", "update_both": False},
+    )
+    body = json.loads(status_preview_route.calls[0].request.content)
+    assert body["update_both"] is False
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync private post publication example", "Async private post publication example"],
+)
+def test_readme_posts_publication_examples_decline_without_publishing(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    output, preview_route, publish_route, unpublish_route, status_route, change_route, prompts = (
+        run_posts_publication_example(monkeypatch, heading, ("", ""))
+    )
+
+    assert output.splitlines() == [
+        POST_PREVIEW_OUTPUT,
+        "Declined; no publication submitted.",
+        "unpublished: unpublished 5",
+        STATUS_PREVIEW_OUTPUT,
+        "Declined; no status change submitted.",
+    ]
+    assert TOKEN not in output
+    assert "post-preview-review-7" not in output
+    assert "status-preview-review-8" not in output
+    assert len(prompts) == 2
+    assert all("[y/N]" in prompt for prompt in prompts)
+    _assert_publication_preview_requests(preview_route, status_route)
+    _assert_post_request(unpublish_route, "/posts/9/unpublish", {"version": 4})
+    assert publish_route.call_count == 0
+    assert change_route.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync private post publication example", "Async private post publication example"],
+)
+def test_readme_posts_publication_examples_require_separate_approvals(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    output, preview_route, publish_route, unpublish_route, status_route, change_route, prompts = (
+        run_posts_publication_example(monkeypatch, heading, ("y", ""))
+    )
+
+    assert output.splitlines() == [
+        POST_PREVIEW_OUTPUT,
+        "published: published 3 planned",
+        "unpublished: unpublished 5",
+        STATUS_PREVIEW_OUTPUT,
+        "Declined; no status change submitted.",
+    ]
+    assert len(prompts) == 2
+    _assert_publication_preview_requests(preview_route, status_route)
+    _assert_post_request(
+        publish_route,
+        "/posts/7/publish",
+        {"version": 2, "status": "planned", "review": "post-preview-review-7"},
+    )
+    _assert_post_request(unpublish_route, "/posts/9/unpublish", {"version": 4})
+    assert change_route.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync private post publication example", "Async private post publication example"],
+)
+def test_readme_posts_publication_examples_approve_previewed_reviews(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    output, preview_route, publish_route, unpublish_route, status_route, change_route, prompts = (
+        run_posts_publication_example(monkeypatch, heading, ("yes", "Y"))
+    )
+
+    assert output.splitlines() == [
+        POST_PREVIEW_OUTPUT,
+        "published: published 3 planned",
+        "unpublished: unpublished 5",
+        STATUS_PREVIEW_OUTPUT,
+        "changed: planned 5 published",
+    ]
+    assert TOKEN not in output
+    assert "post-preview-review-7" not in output
+    assert "status-preview-review-8" not in output
+    assert len(prompts) == 2
+    _assert_publication_preview_requests(preview_route, status_route)
+    _assert_post_request(
+        publish_route,
+        "/posts/7/publish",
+        {"version": 2, "status": "planned", "review": "post-preview-review-7"},
+    )
+    _assert_post_request(unpublish_route, "/posts/9/unpublish", {"version": 4})
+    _assert_post_request(
+        change_route,
+        "/posts/8/change_status",
+        {
+            "version": 4,
+            "status": "planned",
+            "update_both": False,
+            "review": "status-preview-review-8",
+        },
+    )
+    change_body = json.loads(change_route.calls[0].request.content)
+    assert change_body["update_both"] is False
+    _assert_no_query(preview_route, publish_route, unpublish_route, status_route, change_route)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync private post publication example", "Async private post publication example"],
+)
+def test_readme_posts_publication_examples_stop_on_stale_review_without_resubmitting(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    conflict = httpx.Response(409, json=README_PRIVATE_CONFLICT)
+    output, preview_route, publish_route, unpublish_route, status_route, change_route, prompts = (
+        run_posts_publication_example(
+            monkeypatch,
+            heading,
+            ("y", "y"),
+            publish_response=conflict,
+            change_response=httpx.Response(409, json=README_PRIVATE_CONFLICT),
+        )
+    )
+
+    assert output.splitlines() == [
+        POST_PREVIEW_OUTPUT,
+        STALE_REVIEW_OUTPUT,
+        "unpublished: unpublished 5",
+        STATUS_PREVIEW_OUTPUT,
+        STALE_REVIEW_OUTPUT,
+    ]
+    assert len(prompts) == 2
+    _assert_publication_preview_requests(preview_route, status_route)
+    _assert_post_request(
+        publish_route,
+        "/posts/7/publish",
+        {"version": 2, "status": "planned", "review": "post-preview-review-7"},
+    )
+    _assert_post_request(unpublish_route, "/posts/9/unpublish", {"version": 4})
+    _assert_post_request(
+        change_route,
+        "/posts/8/change_status",
+        {
+            "version": 4,
+            "status": "planned",
+            "update_both": False,
+            "review": "status-preview-review-8",
+        },
+    )
+    assert [
+        route.call_count
+        for route in (preview_route, publish_route, unpublish_route, status_route, change_route)
+    ] == [1, 1, 1, 1, 1]
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

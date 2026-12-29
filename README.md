@@ -83,7 +83,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
 | `idea_issues` | Yes, with `read_ideas` for `list`/`search`, `write_ideas` for `create`/`refresh`/`unlink`, `publish_feedback` for `update` and controlling sync links; `status_event` requires a token issued to the linked provider application's Gist OAuth grant. Read-only keys may list and search |
 | `boards`, `roadmap` | Yes, with `read_ideas` for `list`/`find`; workspace API keys, including read-only keys, may read |
-| `posts` | Yes, with `publish_feedback` for `list`/`find`/`create`/`update`; workspace API keys must be full keys (read-only keys get `403` even on GET) |
+| `posts` | Yes, with `publish_feedback` for `list`/`find`/`create`/`update`/`preview`/`publish`/`unpublish`/`status_preview`/`change_status`; workspace API keys must be full keys (read-only keys get `403` even on GET) |
 | `insights` | Yes, with `read_insights` for `list`/`find` and `write_insights` for `create`/`update`; `extract` and `extraction` are API-key only with a full workspace key. Read-only keys may read `list`/`find` |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
@@ -1681,9 +1681,9 @@ updated = client.posts.update(
 print(updated["version"], updated["draft"]["board_id"], updated["draft"]["assignee_id"])
 ```
 
-`posts.list(**params)` sends `GET /posts` and returns a `List`/`AsyncList` of private `posts` records; optional filters are `state` (`draft`, `published` or `unpublished`), `idea_id`, `page` and `per_page` (default 50, maximum 60). Page links retain filters, leave `total_count` on the wire outside the page object and are followed lazily by `next_page()` and `auto_paging_iter()`. `posts.find(id)` sends `GET /posts/{id}` and unwraps the `post` envelope; each private post carries `id`, `idea_id`, `state`, integer `version`, `status`, separate `draft` and `live` objects (`live` is `None` until published) and `votes`. `posts.create(attrs)` sends `POST /posts` with a flat `idea_id` and no query parameters, unwraps the returned draft post and never turns a duplicate `409` conflict (`not_valid`, message `Feedback changed or already exists`) into an update. `posts.update(id, attrs)` sends `PATCH /posts/{id}` with the complete flat draft (`title`, `body_html`, `board_id`, `assignee_id` and integer `version`), unwraps the updated post and preserves explicit `None` as JSON `null` for `board_id` and `assignee_id`. A stale or mismatched version raises plain `ApiError` with status `409`, code `not_valid` and message `Feedback changed or already exists`.
+`posts.list(**params)` sends `GET /posts` and returns a `List`/`AsyncList` of private `posts` records; optional filters are `state` (`draft`, `published` or `unpublished`), `idea_id`, `page` and `per_page` (default 50, maximum 60). Page links retain filters, leave `total_count` on the wire outside the page object and are followed lazily by `next_page()` and `auto_paging_iter()`. `posts.find(id)` sends `GET /posts/{id}` and unwraps the `post` envelope; each private post carries `id`, `idea_id`, `state`, integer `version`, `status`, separate `draft` and `live` objects (`live` is `None` until published) and `votes`. `posts.create(attrs)` sends `POST /posts` with a flat `idea_id` and no query parameters, unwraps the returned draft post and never turns a duplicate `409` conflict (`not_valid`, message `Feedback changed or already exists`) into an update. `posts.update(id, attrs)` sends `PATCH /posts/{id}` with the complete flat draft (`title`, `body_html`, `board_id`, `assignee_id` and integer `version`), unwraps the updated post and preserves explicit `None` as JSON `null` for `board_id` and `assignee_id`. A stale or mismatched version raises plain `ApiError` with status `409`, code `not_valid` and message `Feedback changed or already exists`. `posts.preview(id, attrs)` sends exact `version` and `status` and returns the unwrapped `preview` with its `review`, warning fields and draft snapshot without writing. `posts.publish(id, attrs)` sends exact `version`, `status` and the caller-reviewed `review`; a stale or mismatched review or version raises plain `ApiError` with status `409`, code `not_valid` and message `Feedback changed or already exists` and never publishes. `posts.unpublish(id, attrs)` sends only `version` and returns the unpublished post with its version incremented. `posts.status_preview(id, attrs)` requires `version` and `status` plus optional strict boolean `update_both` (explicit `False` is preserved in the JSON body and never omitted; `True` needs a live post with sync disabled); `posts.change_status(id, attrs)` requires the same `version`, `status`, `update_both` and the caller-approved `review` from the preview, and a stale review or version raises `409` without refreshing it. The SDK never infers approval, review, status, `update_both` or version, never chains preview to publish or `status_preview` to `change_status`, and percent-encodes path segments once.
 
-Every private post operation, including `posts.list` and `posts.find`, requires OAuth scope `publish_feedback` or a full workspace API key; read-only API keys and OAuth tokens without the scope receive `PermissionError` (`403`, message `Feedback access denied` even on GET, or `This API key is read only` when the read-only guard blocks a write). Missing or invalid credentials return `AuthenticationError` (`401`); hidden, unavailable or foreign posts and ideas return `NotFoundError` (`404`, message `Couldn't find Post`); server validation failures return `UnprocessableEntityError` (`422`, code `invalid_record`, message `Invalid Feedback parameters`). GET requests follow the shared retry rules, while writes are never retried after an uncertain delivery, read timeout, reset or `5xx`; `429` and pre-connection failures follow [Retries](#retries). Invalid IDs and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request; the SDK adds no business validation beyond local ID and argument checks. Publication, preview and status operations are not part of these methods.
+`posts.list`, `posts.find`, `posts.create`, `posts.update`, `posts.preview`, `posts.publish`, `posts.unpublish`, `posts.status_preview` and `posts.change_status` require OAuth scope `publish_feedback` or a full workspace API key; read-only API keys and OAuth tokens without the scope receive `PermissionError` (`403`, message `Feedback access denied` even on GET, or `This API key is read only` when the read-only guard blocks a write). Missing or invalid credentials return `AuthenticationError` (`401`); hidden, unavailable or foreign posts and ideas return `NotFoundError` (`404`, message `Couldn't find Post`); server validation failures return `UnprocessableEntityError` (`422`, code `invalid_record`, message `Invalid Feedback parameters`). GET requests follow the shared retry rules, while writes retry only `429` and pre-connection failures and are never retried after an uncertain delivery, read timeout, reset or `5xx`; see [Retries](#retries). Invalid IDs and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request; the SDK adds no business validation beyond local ID and argument checks.
 
 ### Sync private posts example
 
@@ -1772,6 +1772,160 @@ async def main() -> None:
                 print("duplicate:", error.code)
             else:
                 raise
+
+
+asyncio.run(main())
+```
+
+### Sync private post publication example
+
+```python
+import os
+
+from gist_api import ApiError, Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    # Preview version 2 and inspect the proposed publication before approval.
+    preview = client.posts.preview(7, version=2, status="planned")
+    print(
+        "preview:",
+        preview["post"]["draft"]["title"],
+        preview["status"],
+        preview["idea_status"],
+        preview["audience"]["ideas_on"],
+        preview["images"],
+        bool(preview["review"]),
+    )
+    answer = input("Publish this version? [y/N]: ").strip().lower()
+    if answer in {"y", "yes"}:
+        try:
+            published = client.posts.publish(
+                7, version=2, status="planned", review=preview["review"]
+            )
+            print("published:", published["state"], published["version"], published["status"])
+        except ApiError as error:
+            if error.status == 409:
+                print("Review is stale (409); stop and preview again for new approval.")
+            else:
+                raise
+    else:
+        print("Declined; no publication submitted.")
+
+    # Unpublish an explicitly versioned post independently (version only).
+    unpublished = client.posts.unpublish(9, version=4)
+    print("unpublished:", unpublished["state"], unpublished["version"])
+
+    # Preview a status change with explicit update_both false, inspect it, then apply separately.
+    status_preview = client.posts.status_preview(8, version=4, status="planned", update_both=False)
+    print(
+        "status preview:",
+        status_preview["idea"],
+        "->",
+        status_preview["next_idea"],
+        "post:",
+        status_preview["post"],
+        "->",
+        status_preview["next_post"],
+        status_preview["state"],
+        status_preview["can_update_both"],
+        status_preview["notification"],
+    )
+    answer = input("Change this status? [y/N]: ").strip().lower()
+    if answer in {"y", "yes"}:
+        try:
+            changed = client.posts.change_status(
+                8,
+                version=4,
+                status="planned",
+                update_both=False,
+                review=status_preview["review"],
+            )
+            print("changed:", changed["status"], changed["version"], changed["state"])
+        except ApiError as error:
+            if error.status == 409:
+                print("Review is stale (409); stop and preview again for new approval.")
+            else:
+                raise
+    else:
+        print("Declined; no status change submitted.")
+```
+
+### Async private post publication example
+
+```python
+import asyncio
+import os
+
+from gist_api import ApiError, AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        # Preview version 2 and inspect the proposed publication before approval.
+        preview = await client.posts.preview(7, version=2, status="planned")
+        print(
+            "preview:",
+            preview["post"]["draft"]["title"],
+            preview["status"],
+            preview["idea_status"],
+            preview["audience"]["ideas_on"],
+            preview["images"],
+            bool(preview["review"]),
+        )
+        answer = input("Publish this version? [y/N]: ").strip().lower()
+        if answer in {"y", "yes"}:
+            try:
+                published = await client.posts.publish(
+                    7, version=2, status="planned", review=preview["review"]
+                )
+                print("published:", published["state"], published["version"], published["status"])
+            except ApiError as error:
+                if error.status == 409:
+                    print("Review is stale (409); stop and preview again for new approval.")
+                else:
+                    raise
+        else:
+            print("Declined; no publication submitted.")
+
+        # Unpublish an explicitly versioned post independently (version only).
+        unpublished = await client.posts.unpublish(9, version=4)
+        print("unpublished:", unpublished["state"], unpublished["version"])
+
+        # Preview a status change with explicit update_both false, inspect it, then apply separately.
+        status_preview = await client.posts.status_preview(
+            8, version=4, status="planned", update_both=False
+        )
+        print(
+            "status preview:",
+            status_preview["idea"],
+            "->",
+            status_preview["next_idea"],
+            "post:",
+            status_preview["post"],
+            "->",
+            status_preview["next_post"],
+            status_preview["state"],
+            status_preview["can_update_both"],
+            status_preview["notification"],
+        )
+        answer = input("Change this status? [y/N]: ").strip().lower()
+        if answer in {"y", "yes"}:
+            try:
+                changed = await client.posts.change_status(
+                    8,
+                    version=4,
+                    status="planned",
+                    update_both=False,
+                    review=status_preview["review"],
+                )
+                print("changed:", changed["status"], changed["version"], changed["state"])
+            except ApiError as error:
+                if error.status == 409:
+                    print("Review is stale (409); stop and preview again for new approval.")
+                else:
+                    raise
+        else:
+            print("Declined; no status change submitted.")
 
 
 asyncio.run(main())
@@ -2052,7 +2206,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (183 operations and 548 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (188 operations and 558 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

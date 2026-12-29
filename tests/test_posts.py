@@ -63,6 +63,53 @@ LIVE_POST = {
     "live": dict(LIVE_DRAFT),
     "votes": 8,
 }
+PUBLISHED_POST = {
+    **DRAFT_POST,
+    "state": "published",
+    "version": 3,
+    "live": dict(DRAFT),
+}
+UNPUBLISHED_POST = {
+    **LIVE_POST,
+    "state": "unpublished",
+    "version": 5,
+}
+CHANGED_POST = {
+    **LIVE_POST,
+    "status": "planned",
+    "version": 5,
+}
+POST_PREVIEW = {
+    "post": DRAFT_POST,
+    "status": "planned",
+    "idea_status": "open",
+    "audience": {
+        "news_center_id": None,
+        "ideas_on": True,
+        "roadmap_on": True,
+        "show_considering": False,
+        "site_live": False,
+    },
+    "names": [],
+    "image_alts": [],
+    "links": [],
+    "images": 0,
+    "review": "post-review-token-7",
+}
+STATUS_PREVIEW = {
+    "topic_id": 57,
+    "idea": "planned",
+    "next_idea": "planned",
+    "post": "in_progress",
+    "next_post": "planned",
+    "state": "published",
+    "live_title": "Scheduled exports",
+    "can_update_both": True,
+    "notification": "followers",
+    "review": "status-review-token-8",
+    "stops_release": False,
+    "shared_release": False,
+}
 
 
 @pytest.fixture
@@ -1249,6 +1296,11 @@ def test_posts_paging_early_break_and_async_cancellation_do_not_prefetch(
 @pytest.mark.operation("posts.find")
 @pytest.mark.operation("posts.create")
 @pytest.mark.operation("posts.update")
+@pytest.mark.operation("posts.preview")
+@pytest.mark.operation("posts.publish")
+@pytest.mark.operation("posts.unpublish")
+@pytest.mark.operation("posts.status_preview")
+@pytest.mark.operation("posts.change_status")
 def test_posts_rejects_invalid_id_types_and_non_mapping_attrs_before_io(
     run: Callable[[Any], Any],
     posts: Any,
@@ -1260,6 +1312,16 @@ def test_posts_rejects_invalid_id_types_and_non_mapping_attrs_before_io(
             run(posts.find(value))
         with pytest.raises(TypeError, match="^id must be a string or integer$"):
             run(posts.update(value, attrs))
+        with pytest.raises(TypeError, match="^id must be a string or integer$"):
+            run(posts.preview(value, version=2, status="planned"))
+        with pytest.raises(TypeError, match="^id must be a string or integer$"):
+            run(posts.publish(value, attrs))
+        with pytest.raises(TypeError, match="^id must be a string or integer$"):
+            run(posts.unpublish(value, version=4))
+        with pytest.raises(TypeError, match="^id must be a string or integer$"):
+            run(posts.status_preview(value, status="planned"))
+        with pytest.raises(TypeError, match="^id must be a string or integer$"):
+            run(posts.change_status(value, attrs))
     with pytest.raises(TypeError):
         posts.find()
     with pytest.raises(TypeError):
@@ -1268,10 +1330,30 @@ def test_posts_rejects_invalid_id_types_and_non_mapping_attrs_before_io(
         posts.update()
     with pytest.raises(TypeError):
         posts.update(id=7, attrs=attrs)
+    with pytest.raises(TypeError):
+        posts.preview()
+    with pytest.raises(TypeError):
+        posts.publish()
+    with pytest.raises(TypeError):
+        posts.unpublish()
+    with pytest.raises(TypeError):
+        posts.status_preview()
+    with pytest.raises(TypeError):
+        posts.change_status()
     with pytest.raises(TypeError, match="^attributes must be a mapping$"):
         run(posts.create("bad"))
     with pytest.raises(TypeError, match="^attributes must be a mapping$"):
         run(posts.update(7, "bad"))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(posts.preview(7, "bad"))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(posts.publish(7, "bad"))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(posts.unpublish(8, "bad"))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(posts.status_preview(8, "bad"))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(posts.change_status(8, "bad"))
 
     assert len(respx_mock.calls) == 0
 
@@ -1469,3 +1551,1480 @@ def test_posts_retries_pre_connection_connect_failures_on_writes(
         _expect_json(call.request, attrs)
     assert len(pauses) == 2
     assert all(seconds > 0 for seconds in pauses)
+
+
+@pytest.mark.case("RES-417")
+@pytest.mark.operation("posts.preview")
+def test_posts_preview_previews_versioned_status_and_unwraps_review_without_publishing(
+    run: Callable[[Any], Any],
+    posts: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/posts/7/preview"
+    attrs = {"version": 2, "status": "planned"}
+    snapshot = copy.deepcopy(attrs)
+    payload = {"version": 2, "status": "planned"}
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"preview": POST_PREVIEW, "extra": "ignored"})
+    )
+
+    result = run(posts.preview(7, attrs))
+
+    assert result == POST_PREVIEW
+    assert result["review"] == "post-review-token-7"
+    assert result["post"] == DRAFT_POST
+    assert result["status"] == "planned"
+    assert result["idea_status"] == "open"
+    assert result["audience"] == POST_PREVIEW["audience"]
+    assert result["images"] == 0
+    assert attrs == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {"publish", "unpublish", "status_preview", "change_status"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-418")
+@pytest.mark.operation("posts.preview")
+def test_posts_preview_validates_inputs_encodes_ids_permissions_and_write_retries(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    pauses: list[float] = []
+    client = make_client(access_token="tok")
+    readonly = make_client(access_token="sk-gist-read-only")
+    oauth = make_client(access_token="oauth-no-publish")
+    retrying = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    url = "https://api.getgist.com/posts/7/preview"
+    encoded_url = "https://api.getgist.com/posts/p%2F1%20%2B%40%2Ev1/preview"
+    missing_url = "https://api.getgist.com/posts/99/preview"
+    preview_body = {"version": 2, "status": "planned"}
+    invalid_bodies = [
+        {"status": "planned"},
+        {"version": "2", "status": "planned"},
+        {"version": 2, "status": "planned", "review": "post-review-token-7"},
+        {"version": 2, "status": "blocked"},
+    ]
+    stale_body = {"version": 1, "status": "planned"}
+    permission_body = {"version": 5, "status": "planned"}
+    retry_body = {"version": 6, "status": "planned"}
+    fail_body = {"version": 7, "status": "planned"}
+    timeout_body = {"version": 8, "status": "planned"}
+    conflict = {
+        "errors": [
+            {
+                "code": "not_valid",
+                "field": "post",
+                "value": None,
+                "message": "Feedback changed or already exists",
+            }
+        ]
+    }
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    readonly_error = {
+        "errors": [{"code": "action_forbidden", "message": "This API key is read only"}]
+    }
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    missing = {
+        "errors": [
+            {
+                "code": "not_found",
+                "field": None,
+                "value": None,
+                "message": "Couldn't find Post",
+            }
+        ]
+    }
+    unavailable = {"status": "error", "errors": "Unavailable"}
+    timeout = httpx.ReadTimeout("timed out")
+    retry_calls: list[int] = []
+
+    def handle_preview(request: httpx.Request) -> httpx.Response:
+        authorization = request.headers["authorization"]
+        body = json.loads(request.content)
+        if authorization == "Bearer sk-gist-read-only":
+            assert body == permission_body
+            return httpx.Response(403, json=readonly_error)
+        if authorization == "Bearer oauth-no-publish":
+            assert body == permission_body
+            return httpx.Response(403, json=forbidden)
+        assert authorization == "Bearer tok"
+        if body in invalid_bodies:
+            return httpx.Response(422, json=invalid)
+        if body == stale_body:
+            return httpx.Response(409, json=conflict)
+        if body == retry_body:
+            retry_calls.append(1)
+            if len(retry_calls) == 1:
+                return httpx.Response(429, json={"message": "Too many requests"})
+            return httpx.Response(200, json={"preview": POST_PREVIEW})
+        if body == fail_body:
+            return httpx.Response(503, json=unavailable)
+        if body == timeout_body:
+            raise timeout
+        raise AssertionError(f"unexpected preview body: {body!r}")
+
+    route = respx_mock.post(url).mock(side_effect=handle_preview)
+    encoded_route = respx_mock.post(encoded_url).mock(
+        return_value=httpx.Response(422, json=invalid)
+    )
+    missing_route = respx_mock.post(missing_url).mock(
+        return_value=httpx.Response(404, json=missing)
+    )
+
+    assert type(client.posts).__name__ == ("AsyncPosts" if mode == "async" else "Posts")
+    assert client.posts is client.posts
+    for invalid_id in (None, "", " ", ".", ".."):
+        message = "id is required" if invalid_id in (None, "", " ") else "id is invalid"
+        with pytest.raises(ValueError, match=f"^{message}$"):
+            run(client.posts.preview(invalid_id, preview_body))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(client.posts.preview(7, "bad"))
+    assert len(respx_mock.calls) == 0
+
+    with pytest.raises(UnprocessableEntityError) as encoded_info:
+        run(client.posts.preview("p/1 +@.v1", preview_body))
+    error = encoded_info.value
+    assert error.status == 422
+    assert error.code == "invalid_record"
+    assert error.message == "Invalid Feedback parameters"
+    assert error.errors == invalid["errors"]
+    assert encoded_route.calls[0].request.url.raw_path == b"/posts/p%2F1%20%2B%40%2Ev1/preview"
+    _expect_json(encoded_route.calls[0].request, preview_body)
+
+    for payload in invalid_bodies:
+        with pytest.raises(UnprocessableEntityError) as invalid_info:
+            run(client.posts.preview(7, payload))
+        error = invalid_info.value
+        assert error.status == 422
+        assert error.code == "invalid_record"
+        assert error.message == "Invalid Feedback parameters"
+        assert error.errors == invalid["errors"]
+
+    with pytest.raises(ApiError) as conflict_info:
+        run(retrying.posts.preview(7, stale_body))
+    error = conflict_info.value
+    assert type(error) is ApiError
+    assert error.status == 409
+    assert error.code == "not_valid"
+    assert error.message == "Feedback changed or already exists"
+    assert error.errors == conflict["errors"]
+    assert "tok" not in str(error)
+    assert "tok" not in repr(error)
+
+    with pytest.raises(NotFoundError) as missing_info:
+        run(client.posts.preview(99, preview_body))
+    error = missing_info.value
+    assert error.status == 404
+    assert error.code == "not_found"
+    assert error.message == "Couldn't find Post"
+    assert error.errors == missing["errors"]
+
+    with pytest.raises(PermissionError) as readonly_info:
+        run(readonly.posts.preview(7, permission_body))
+    error = readonly_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "This API key is read only"
+    assert "sk-gist-read-only" not in str(error)
+    assert "sk-gist-read-only" not in repr(error)
+
+    with pytest.raises(PermissionError) as oauth_info:
+        run(oauth.posts.preview(7, permission_body))
+    error = oauth_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "Feedback access denied"
+    assert "oauth-no-publish" not in str(error)
+    assert "oauth-no-publish" not in repr(error)
+
+    assert run(retrying.posts.preview(7, retry_body)) == POST_PREVIEW
+
+    with pytest.raises(ServerError) as unavailable_info:
+        run(retrying.posts.preview(7, fail_body))
+    error = unavailable_info.value
+    assert error.status == 503
+    assert error.message == "Unavailable"
+
+    with pytest.raises(ConnectionError) as timeout_info:
+        run(retrying.posts.preview(7, timeout_body))
+    error = timeout_info.value
+    assert error.cause is timeout
+    assert str(error) == "read timeout: timed out"
+
+    _assert_no_tokens(
+        [client, retrying, readonly, oauth],
+        ("tok", "sk-gist-read-only", "oauth-no-publish"),
+    )
+    assert len(route.calls) == 11
+    assert len(encoded_route.calls) == 1
+    assert len(missing_route.calls) == 1
+    expected_payloads = [
+        *invalid_bodies,
+        stale_body,
+        permission_body,
+        permission_body,
+        retry_body,
+        retry_body,
+        fail_body,
+        timeout_body,
+    ]
+    expected_tokens = [
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "sk-gist-read-only",
+        "oauth-no-publish",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+    ]
+    assert [json.loads(call.request.content) for call in route.calls] == expected_payloads
+    assert [call.request.headers["authorization"] for call in route.calls] == [
+        f"Bearer {token}" for token in expected_tokens
+    ]
+    for call in route.calls:
+        assert call.request.method == "POST"
+        assert str(call.request.url) == url
+        assert call.request.headers["content-type"] == "application/json"
+    assert len(pauses) == 1
+    assert pauses[0] > 0
+    assert len(respx_mock.calls) == 13
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {"publish", "unpublish", "status_preview", "change_status"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-419")
+@pytest.mark.operation("posts.publish")
+def test_posts_publish_publishes_reviewed_version_and_unwraps_published_post(
+    run: Callable[[Any], Any],
+    posts: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/posts/7/publish"
+    attrs = {"version": 2, "status": "planned", "review": "post-review-token-7"}
+    snapshot = copy.deepcopy(attrs)
+    payload = {"version": 2, "status": "planned", "review": "post-review-token-7"}
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"post": PUBLISHED_POST, "extra": "ignored"})
+    )
+
+    result = run(posts.publish(7, attrs))
+
+    assert result == PUBLISHED_POST
+    assert result["state"] == "published"
+    assert result["version"] == 3
+    assert result["status"] == "planned"
+    assert result["live"] == DRAFT
+    assert attrs == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {"preview", "unpublish", "status_preview", "change_status"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-420")
+@pytest.mark.operation("posts.publish")
+def test_posts_publish_rejects_stale_reviews_and_versions_validates_permissions_and_retries(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    pauses: list[float] = []
+    client = make_client(access_token="tok")
+    readonly = make_client(access_token="sk-gist-read-only")
+    oauth = make_client(access_token="oauth-no-publish")
+    retrying = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    url = "https://api.getgist.com/posts/7/publish"
+    encoded_url = "https://api.getgist.com/posts/p%2F1%20%2B%40%2Ev1/publish"
+    missing_url = "https://api.getgist.com/posts/99/publish"
+    publish_body = {"version": 2, "status": "planned", "review": "post-review-token-7"}
+    invalid_bodies = [
+        {"version": 2, "status": "planned"},
+        {"version": 2, "status": "planned", "review": "   "},
+        {
+            "version": 2,
+            "status": "planned",
+            "review": "post-review-token-7",
+            "extra": True,
+        },
+        {"version": "2", "status": "planned", "review": "post-review-token-7"},
+        {"version": 2, "status": "blocked", "review": "post-review-token-7"},
+    ]
+    stale_review_body = {"version": 2, "status": "planned", "review": "stale-review"}
+    stale_version_body = {"version": 1, "status": "planned", "review": "post-review-token-7"}
+    mismatch_body = {"version": 2, "status": "in_progress", "review": "post-review-token-7"}
+    permission_body = {"version": 5, "status": "planned", "review": "post-review-token-7"}
+    retry_body = {"version": 6, "status": "planned", "review": "post-review-token-7"}
+    fail_body = {"version": 7, "status": "planned", "review": "post-review-token-7"}
+    timeout_body = {"version": 8, "status": "planned", "review": "post-review-token-7"}
+    conflict = {
+        "errors": [
+            {
+                "code": "not_valid",
+                "field": "post",
+                "value": None,
+                "message": "Feedback changed or already exists",
+            }
+        ]
+    }
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    readonly_error = {
+        "errors": [{"code": "action_forbidden", "message": "This API key is read only"}]
+    }
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    missing = {
+        "errors": [
+            {
+                "code": "not_found",
+                "field": None,
+                "value": None,
+                "message": "Couldn't find Post",
+            }
+        ]
+    }
+    unavailable = {"status": "error", "errors": "Unavailable"}
+    timeout = httpx.ReadTimeout("timed out")
+    retry_calls: list[int] = []
+    conflict_bodies = [stale_review_body, stale_version_body, mismatch_body]
+
+    def handle_publish(request: httpx.Request) -> httpx.Response:
+        authorization = request.headers["authorization"]
+        body = json.loads(request.content)
+        if authorization == "Bearer sk-gist-read-only":
+            assert body == permission_body
+            return httpx.Response(403, json=readonly_error)
+        if authorization == "Bearer oauth-no-publish":
+            assert body == permission_body
+            return httpx.Response(403, json=forbidden)
+        assert authorization == "Bearer tok"
+        if body in invalid_bodies:
+            return httpx.Response(422, json=invalid)
+        if body in conflict_bodies:
+            return httpx.Response(409, json=conflict)
+        if body == retry_body:
+            retry_calls.append(1)
+            if len(retry_calls) == 1:
+                return httpx.Response(429, json={"message": "Too many requests"})
+            return httpx.Response(200, json={"post": PUBLISHED_POST})
+        if body == fail_body:
+            return httpx.Response(503, json=unavailable)
+        if body == timeout_body:
+            raise timeout
+        raise AssertionError(f"unexpected publish body: {body!r}")
+
+    route = respx_mock.post(url).mock(side_effect=handle_publish)
+    encoded_route = respx_mock.post(encoded_url).mock(
+        return_value=httpx.Response(422, json=invalid)
+    )
+    missing_route = respx_mock.post(missing_url).mock(
+        return_value=httpx.Response(404, json=missing)
+    )
+
+    assert type(client.posts).__name__ == ("AsyncPosts" if mode == "async" else "Posts")
+    assert client.posts is client.posts
+    for invalid_id in (None, "", " ", ".", ".."):
+        message = "id is required" if invalid_id in (None, "", " ") else "id is invalid"
+        with pytest.raises(ValueError, match=f"^{message}$"):
+            run(client.posts.publish(invalid_id, publish_body))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(client.posts.publish(7, "bad"))
+    assert len(respx_mock.calls) == 0
+
+    with pytest.raises(UnprocessableEntityError) as encoded_info:
+        run(client.posts.publish("p/1 +@.v1", publish_body))
+    error = encoded_info.value
+    assert error.status == 422
+    assert error.code == "invalid_record"
+    assert error.message == "Invalid Feedback parameters"
+    assert error.errors == invalid["errors"]
+    assert encoded_route.calls[0].request.url.raw_path == b"/posts/p%2F1%20%2B%40%2Ev1/publish"
+    _expect_json(encoded_route.calls[0].request, publish_body)
+
+    for payload in invalid_bodies:
+        with pytest.raises(UnprocessableEntityError) as invalid_info:
+            run(client.posts.publish(7, payload))
+        error = invalid_info.value
+        assert error.status == 422
+        assert error.code == "invalid_record"
+        assert error.message == "Invalid Feedback parameters"
+        assert error.errors == invalid["errors"]
+
+    for payload in conflict_bodies:
+        with pytest.raises(ApiError) as conflict_info:
+            run(retrying.posts.publish(7, payload))
+        error = conflict_info.value
+        assert type(error) is ApiError
+        assert error.status == 409
+        assert error.code == "not_valid"
+        assert error.message == "Feedback changed or already exists"
+        assert error.errors == conflict["errors"]
+        assert "tok" not in str(error)
+        assert "tok" not in repr(error)
+
+    with pytest.raises(NotFoundError) as missing_info:
+        run(client.posts.publish(99, publish_body))
+    error = missing_info.value
+    assert error.status == 404
+    assert error.code == "not_found"
+    assert error.message == "Couldn't find Post"
+    assert error.errors == missing["errors"]
+
+    with pytest.raises(PermissionError) as readonly_info:
+        run(readonly.posts.publish(7, permission_body))
+    error = readonly_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "This API key is read only"
+    assert "sk-gist-read-only" not in str(error)
+    assert "sk-gist-read-only" not in repr(error)
+
+    with pytest.raises(PermissionError) as oauth_info:
+        run(oauth.posts.publish(7, permission_body))
+    error = oauth_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "Feedback access denied"
+    assert "oauth-no-publish" not in str(error)
+    assert "oauth-no-publish" not in repr(error)
+
+    assert run(retrying.posts.publish(7, retry_body)) == PUBLISHED_POST
+
+    with pytest.raises(ServerError) as unavailable_info:
+        run(retrying.posts.publish(7, fail_body))
+    error = unavailable_info.value
+    assert error.status == 503
+    assert error.message == "Unavailable"
+
+    with pytest.raises(ConnectionError) as timeout_info:
+        run(retrying.posts.publish(7, timeout_body))
+    error = timeout_info.value
+    assert error.cause is timeout
+    assert str(error) == "read timeout: timed out"
+
+    _assert_no_tokens(
+        [client, retrying, readonly, oauth],
+        ("tok", "sk-gist-read-only", "oauth-no-publish"),
+    )
+    assert len(route.calls) == 14
+    assert len(encoded_route.calls) == 1
+    assert len(missing_route.calls) == 1
+    expected_payloads = [
+        *invalid_bodies,
+        stale_review_body,
+        stale_version_body,
+        mismatch_body,
+        permission_body,
+        permission_body,
+        retry_body,
+        retry_body,
+        fail_body,
+        timeout_body,
+    ]
+    expected_tokens = [
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "sk-gist-read-only",
+        "oauth-no-publish",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+    ]
+    assert [json.loads(call.request.content) for call in route.calls] == expected_payloads
+    assert [call.request.headers["authorization"] for call in route.calls] == [
+        f"Bearer {token}" for token in expected_tokens
+    ]
+    for call in route.calls:
+        assert call.request.method == "POST"
+        assert str(call.request.url) == url
+        assert call.request.headers["content-type"] == "application/json"
+    assert len(pauses) == 1
+    assert pauses[0] > 0
+    assert len(respx_mock.calls) == 16
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {"preview", "unpublish", "status_preview", "change_status"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-421")
+@pytest.mark.operation("posts.unpublish")
+def test_posts_unpublish_sends_only_version_and_unwraps_unpublished_post(
+    run: Callable[[Any], Any],
+    posts: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/posts/8/unpublish"
+    attrs = {"version": 4}
+    snapshot = copy.deepcopy(attrs)
+    payload = {"version": 4}
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"post": UNPUBLISHED_POST, "extra": "ignored"})
+    )
+
+    result = run(posts.unpublish(8, attrs))
+
+    assert result == UNPUBLISHED_POST
+    assert result["state"] == "unpublished"
+    assert result["version"] == 5
+    assert result["status"] == "in_progress"
+    assert result["draft"] == LIVE_DRAFT
+    assert result["live"] == LIVE_POST["live"]
+    assert attrs == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    assert set(json.loads(request.content)) == {"version"}
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {"preview", "publish", "status_preview", "change_status"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-422")
+@pytest.mark.operation("posts.unpublish")
+def test_posts_unpublish_validates_inputs_permissions_and_never_retries_uncertain_delivery(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    pauses: list[float] = []
+    client = make_client(access_token="tok")
+    readonly = make_client(access_token="sk-gist-read-only")
+    oauth = make_client(access_token="oauth-no-publish")
+    retrying = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    url = "https://api.getgist.com/posts/8/unpublish"
+    encoded_url = "https://api.getgist.com/posts/p%2F1%20%2B%40%2Ev1/unpublish"
+    draft_url = "https://api.getgist.com/posts/7/unpublish"
+    missing_url = "https://api.getgist.com/posts/99/unpublish"
+    unpublish_body = {"version": 4}
+    invalid_bodies = [
+        {},
+        {"version": "4"},
+        {"version": 4, "status": "planned"},
+        {"version": 4, "review": "post-review-token-7"},
+    ]
+    stale_body = {"version": 3}
+    draft_body = {"version": 2}
+    permission_body = {"version": 5}
+    retry_body = {"version": 6}
+    fail_body = {"version": 7}
+    timeout_body = {"version": 8}
+    conflict = {
+        "errors": [
+            {
+                "code": "not_valid",
+                "field": "post",
+                "value": None,
+                "message": "Feedback changed or already exists",
+            }
+        ]
+    }
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    readonly_error = {
+        "errors": [{"code": "action_forbidden", "message": "This API key is read only"}]
+    }
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    missing = {
+        "errors": [
+            {
+                "code": "not_found",
+                "field": None,
+                "value": None,
+                "message": "Couldn't find Post",
+            }
+        ]
+    }
+    unavailable = {"status": "error", "errors": "Unavailable"}
+    timeout = httpx.ReadTimeout("timed out")
+    retry_calls: list[int] = []
+
+    def handle_unpublish(request: httpx.Request) -> httpx.Response:
+        authorization = request.headers["authorization"]
+        body = json.loads(request.content)
+        if authorization == "Bearer sk-gist-read-only":
+            assert body == permission_body
+            return httpx.Response(403, json=readonly_error)
+        if authorization == "Bearer oauth-no-publish":
+            assert body == permission_body
+            return httpx.Response(403, json=forbidden)
+        assert authorization == "Bearer tok"
+        if body in invalid_bodies:
+            return httpx.Response(422, json=invalid)
+        if body == stale_body:
+            return httpx.Response(409, json=conflict)
+        if body == retry_body:
+            retry_calls.append(1)
+            if len(retry_calls) == 1:
+                return httpx.Response(429, json={"message": "Too many requests"})
+            return httpx.Response(200, json={"post": UNPUBLISHED_POST})
+        if body == fail_body:
+            return httpx.Response(503, json=unavailable)
+        if body == timeout_body:
+            raise timeout
+        raise AssertionError(f"unexpected unpublish body: {body!r}")
+
+    route = respx_mock.post(url).mock(side_effect=handle_unpublish)
+    encoded_route = respx_mock.post(encoded_url).mock(
+        return_value=httpx.Response(422, json=invalid)
+    )
+    draft_route = respx_mock.post(draft_url).mock(return_value=httpx.Response(409, json=conflict))
+    missing_route = respx_mock.post(missing_url).mock(
+        return_value=httpx.Response(404, json=missing)
+    )
+
+    assert type(client.posts).__name__ == ("AsyncPosts" if mode == "async" else "Posts")
+    assert client.posts is client.posts
+    for invalid_id in (None, "", " ", ".", ".."):
+        message = "id is required" if invalid_id in (None, "", " ") else "id is invalid"
+        with pytest.raises(ValueError, match=f"^{message}$"):
+            run(client.posts.unpublish(invalid_id, unpublish_body))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(client.posts.unpublish(8, "bad"))
+    assert len(respx_mock.calls) == 0
+
+    with pytest.raises(UnprocessableEntityError) as encoded_info:
+        run(client.posts.unpublish("p/1 +@.v1", unpublish_body))
+    error = encoded_info.value
+    assert error.status == 422
+    assert error.code == "invalid_record"
+    assert error.message == "Invalid Feedback parameters"
+    assert error.errors == invalid["errors"]
+    assert encoded_route.calls[0].request.url.raw_path == b"/posts/p%2F1%20%2B%40%2Ev1/unpublish"
+    _expect_json(encoded_route.calls[0].request, unpublish_body)
+
+    for payload in invalid_bodies:
+        with pytest.raises(UnprocessableEntityError) as invalid_info:
+            run(client.posts.unpublish(8, payload))
+        error = invalid_info.value
+        assert error.status == 422
+        assert error.code == "invalid_record"
+        assert error.message == "Invalid Feedback parameters"
+        assert error.errors == invalid["errors"]
+
+    with pytest.raises(ApiError) as conflict_info:
+        run(retrying.posts.unpublish(8, stale_body))
+    error = conflict_info.value
+    assert type(error) is ApiError
+    assert error.status == 409
+    assert error.code == "not_valid"
+    assert error.message == "Feedback changed or already exists"
+    assert error.errors == conflict["errors"]
+    assert "tok" not in str(error)
+    assert "tok" not in repr(error)
+
+    with pytest.raises(ApiError) as draft_info:
+        run(client.posts.unpublish(7, draft_body))
+    error = draft_info.value
+    assert type(error) is ApiError
+    assert error.status == 409
+    assert error.code == "not_valid"
+    assert error.message == "Feedback changed or already exists"
+    assert error.errors == conflict["errors"]
+
+    with pytest.raises(NotFoundError) as missing_info:
+        run(client.posts.unpublish(99, unpublish_body))
+    error = missing_info.value
+    assert error.status == 404
+    assert error.code == "not_found"
+    assert error.message == "Couldn't find Post"
+    assert error.errors == missing["errors"]
+
+    with pytest.raises(PermissionError) as readonly_info:
+        run(readonly.posts.unpublish(8, permission_body))
+    error = readonly_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "This API key is read only"
+    assert "sk-gist-read-only" not in str(error)
+    assert "sk-gist-read-only" not in repr(error)
+
+    with pytest.raises(PermissionError) as oauth_info:
+        run(oauth.posts.unpublish(8, permission_body))
+    error = oauth_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "Feedback access denied"
+    assert "oauth-no-publish" not in str(error)
+    assert "oauth-no-publish" not in repr(error)
+
+    assert run(retrying.posts.unpublish(8, retry_body)) == UNPUBLISHED_POST
+
+    with pytest.raises(ServerError) as unavailable_info:
+        run(retrying.posts.unpublish(8, fail_body))
+    error = unavailable_info.value
+    assert error.status == 503
+    assert error.message == "Unavailable"
+
+    with pytest.raises(ConnectionError) as timeout_info:
+        run(retrying.posts.unpublish(8, timeout_body))
+    error = timeout_info.value
+    assert error.cause is timeout
+    assert str(error) == "read timeout: timed out"
+
+    _assert_no_tokens(
+        [client, retrying, readonly, oauth],
+        ("tok", "sk-gist-read-only", "oauth-no-publish"),
+    )
+    assert len(route.calls) == 11
+    assert len(encoded_route.calls) == 1
+    assert len(draft_route.calls) == 1
+    assert len(missing_route.calls) == 1
+    expected_payloads = [
+        *invalid_bodies,
+        stale_body,
+        permission_body,
+        permission_body,
+        retry_body,
+        retry_body,
+        fail_body,
+        timeout_body,
+    ]
+    expected_tokens = [
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "sk-gist-read-only",
+        "oauth-no-publish",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+    ]
+    assert [json.loads(call.request.content) for call in route.calls] == expected_payloads
+    assert [call.request.headers["authorization"] for call in route.calls] == [
+        f"Bearer {token}" for token in expected_tokens
+    ]
+    for call in route.calls:
+        assert call.request.method == "POST"
+        assert str(call.request.url) == url
+        assert call.request.headers["content-type"] == "application/json"
+    _expect_json(draft_route.calls[0].request, draft_body)
+    assert len(pauses) == 1
+    assert pauses[0] > 0
+    assert len(respx_mock.calls) == 14
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {"preview", "publish", "status_preview", "change_status"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-423")
+@pytest.mark.operation("posts.status_preview")
+def test_posts_status_preview_preserves_false_update_both_and_unwraps_preview(
+    run: Callable[[Any], Any],
+    posts: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/posts/8/status_preview"
+    attrs = {"version": 4, "status": "planned", "update_both": False}
+    snapshot = copy.deepcopy(attrs)
+    payload = {"version": 4, "status": "planned", "update_both": False}
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"preview": STATUS_PREVIEW, "extra": "ignored"})
+    )
+
+    result = run(posts.status_preview(8, attrs))
+
+    assert result == STATUS_PREVIEW
+    assert result["topic_id"] == 57
+    assert result["post"] == "in_progress"
+    assert result["next_post"] == "planned"
+    assert result["state"] == "published"
+    assert result["can_update_both"] is True
+    assert result["review"] == "status-review-token-8"
+    assert attrs == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    assert json.loads(request.content)["update_both"] is False
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {"preview", "publish", "unpublish", "change_status"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-424")
+@pytest.mark.operation("posts.status_preview")
+def test_posts_status_preview_validates_update_both_permissions_and_write_retries(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    pauses: list[float] = []
+    client = make_client(access_token="tok")
+    readonly = make_client(access_token="sk-gist-read-only")
+    oauth = make_client(access_token="oauth-no-publish")
+    retrying = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    url = "https://api.getgist.com/posts/8/status_preview"
+    encoded_url = "https://api.getgist.com/posts/p%2F1%20%2B%40%2Ev1/status_preview"
+    draft_url = "https://api.getgist.com/posts/7/status_preview"
+    missing_url = "https://api.getgist.com/posts/99/status_preview"
+    status_body = {"version": 4, "status": "planned", "update_both": False}
+    invalid_bodies = [
+        {"status": "planned", "update_both": False},
+        {"version": 0, "status": "planned", "update_both": False},
+        {"version": 4, "status": "planned", "update_both": "no"},
+        {
+            "version": 4,
+            "status": "planned",
+            "update_both": False,
+            "review": "status-review-token-8",
+        },
+        {"version": 4, "status": "blocked", "update_both": False},
+    ]
+    stale_body = {"version": 3, "status": "planned", "update_both": False}
+    draft_body = {"version": 2, "status": "planned", "update_both": False}
+    both_body = {"version": 4, "status": "planned", "update_both": True}
+    permission_body = {"version": 5, "status": "planned", "update_both": False}
+    retry_body = {"version": 6, "status": "planned", "update_both": False}
+    fail_body = {"version": 7, "status": "planned", "update_both": False}
+    timeout_body = {"version": 8, "status": "planned", "update_both": False}
+    conflict = {
+        "errors": [
+            {
+                "code": "not_valid",
+                "field": "post",
+                "value": None,
+                "message": "Feedback changed or already exists",
+            }
+        ]
+    }
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    readonly_error = {
+        "errors": [{"code": "action_forbidden", "message": "This API key is read only"}]
+    }
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    missing = {
+        "errors": [
+            {
+                "code": "not_found",
+                "field": None,
+                "value": None,
+                "message": "Couldn't find Post",
+            }
+        ]
+    }
+    unavailable = {"status": "error", "errors": "Unavailable"}
+    timeout = httpx.ReadTimeout("timed out")
+    retry_calls: list[int] = []
+
+    def handle_status_preview(request: httpx.Request) -> httpx.Response:
+        authorization = request.headers["authorization"]
+        body = json.loads(request.content)
+        if authorization == "Bearer sk-gist-read-only":
+            assert body == permission_body
+            return httpx.Response(403, json=readonly_error)
+        if authorization == "Bearer oauth-no-publish":
+            assert body == permission_body
+            return httpx.Response(403, json=forbidden)
+        assert authorization == "Bearer tok"
+        if body in invalid_bodies:
+            return httpx.Response(422, json=invalid)
+        if body in (stale_body, both_body):
+            return httpx.Response(409, json=conflict)
+        if body == retry_body:
+            retry_calls.append(1)
+            if len(retry_calls) == 1:
+                return httpx.Response(429, json={"message": "Too many requests"})
+            return httpx.Response(200, json={"preview": STATUS_PREVIEW})
+        if body == fail_body:
+            return httpx.Response(503, json=unavailable)
+        if body == timeout_body:
+            raise timeout
+        raise AssertionError(f"unexpected status_preview body: {body!r}")
+
+    route = respx_mock.post(url).mock(side_effect=handle_status_preview)
+    encoded_route = respx_mock.post(encoded_url).mock(
+        return_value=httpx.Response(422, json=invalid)
+    )
+    draft_route = respx_mock.post(draft_url).mock(return_value=httpx.Response(409, json=conflict))
+    missing_route = respx_mock.post(missing_url).mock(
+        return_value=httpx.Response(404, json=missing)
+    )
+
+    assert type(client.posts).__name__ == ("AsyncPosts" if mode == "async" else "Posts")
+    assert client.posts is client.posts
+    for invalid_id in (None, "", " ", ".", ".."):
+        message = "id is required" if invalid_id in (None, "", " ") else "id is invalid"
+        with pytest.raises(ValueError, match=f"^{message}$"):
+            run(client.posts.status_preview(invalid_id, status_body))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(client.posts.status_preview(8, "bad"))
+    assert len(respx_mock.calls) == 0
+
+    with pytest.raises(UnprocessableEntityError) as encoded_info:
+        run(client.posts.status_preview("p/1 +@.v1", status_body))
+    error = encoded_info.value
+    assert error.status == 422
+    assert error.code == "invalid_record"
+    assert error.message == "Invalid Feedback parameters"
+    assert error.errors == invalid["errors"]
+    assert (
+        encoded_route.calls[0].request.url.raw_path == b"/posts/p%2F1%20%2B%40%2Ev1/status_preview"
+    )
+    _expect_json(encoded_route.calls[0].request, status_body)
+
+    for payload in invalid_bodies:
+        with pytest.raises(UnprocessableEntityError) as invalid_info:
+            run(client.posts.status_preview(8, payload))
+        error = invalid_info.value
+        assert error.status == 422
+        assert error.code == "invalid_record"
+        assert error.message == "Invalid Feedback parameters"
+        assert error.errors == invalid["errors"]
+
+    for payload in (stale_body, both_body):
+        with pytest.raises(ApiError) as conflict_info:
+            run(retrying.posts.status_preview(8, payload))
+        error = conflict_info.value
+        assert type(error) is ApiError
+        assert error.status == 409
+        assert error.code == "not_valid"
+        assert error.message == "Feedback changed or already exists"
+        assert error.errors == conflict["errors"]
+        assert "tok" not in str(error)
+        assert "tok" not in repr(error)
+
+    with pytest.raises(ApiError) as draft_info:
+        run(client.posts.status_preview(7, draft_body))
+    error = draft_info.value
+    assert type(error) is ApiError
+    assert error.status == 409
+    assert error.code == "not_valid"
+    assert error.message == "Feedback changed or already exists"
+    assert error.errors == conflict["errors"]
+
+    with pytest.raises(NotFoundError) as missing_info:
+        run(client.posts.status_preview(99, status_body))
+    error = missing_info.value
+    assert error.status == 404
+    assert error.code == "not_found"
+    assert error.message == "Couldn't find Post"
+    assert error.errors == missing["errors"]
+
+    with pytest.raises(PermissionError) as readonly_info:
+        run(readonly.posts.status_preview(8, permission_body))
+    error = readonly_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "This API key is read only"
+    assert "sk-gist-read-only" not in str(error)
+    assert "sk-gist-read-only" not in repr(error)
+
+    with pytest.raises(PermissionError) as oauth_info:
+        run(oauth.posts.status_preview(8, permission_body))
+    error = oauth_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "Feedback access denied"
+    assert "oauth-no-publish" not in str(error)
+    assert "oauth-no-publish" not in repr(error)
+
+    assert run(retrying.posts.status_preview(8, retry_body)) == STATUS_PREVIEW
+
+    with pytest.raises(ServerError) as unavailable_info:
+        run(retrying.posts.status_preview(8, fail_body))
+    error = unavailable_info.value
+    assert error.status == 503
+    assert error.message == "Unavailable"
+
+    with pytest.raises(ConnectionError) as timeout_info:
+        run(retrying.posts.status_preview(8, timeout_body))
+    error = timeout_info.value
+    assert error.cause is timeout
+    assert str(error) == "read timeout: timed out"
+
+    _assert_no_tokens(
+        [client, retrying, readonly, oauth],
+        ("tok", "sk-gist-read-only", "oauth-no-publish"),
+    )
+    assert len(route.calls) == 13
+    assert len(encoded_route.calls) == 1
+    assert len(draft_route.calls) == 1
+    assert len(missing_route.calls) == 1
+    expected_payloads = [
+        *invalid_bodies,
+        stale_body,
+        both_body,
+        permission_body,
+        permission_body,
+        retry_body,
+        retry_body,
+        fail_body,
+        timeout_body,
+    ]
+    expected_tokens = [
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "sk-gist-read-only",
+        "oauth-no-publish",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+    ]
+    assert [json.loads(call.request.content) for call in route.calls] == expected_payloads
+    assert [call.request.headers["authorization"] for call in route.calls] == [
+        f"Bearer {token}" for token in expected_tokens
+    ]
+    for call in route.calls:
+        assert call.request.method == "POST"
+        assert str(call.request.url) == url
+        assert call.request.headers["content-type"] == "application/json"
+    _expect_json(draft_route.calls[0].request, draft_body)
+    assert len(pauses) == 1
+    assert pauses[0] > 0
+    assert len(respx_mock.calls) == 16
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all(call.request.url.path.split("/")[-1] != "change_status" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1] not in {"preview", "publish", "unpublish"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-425")
+@pytest.mark.operation("posts.change_status")
+def test_posts_change_status_applies_caller_approved_review_and_unwraps_updated_post(
+    run: Callable[[Any], Any],
+    posts: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/posts/8/change_status"
+    attrs = {
+        "version": 4,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    snapshot = copy.deepcopy(attrs)
+    payload = {
+        "version": 4,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"post": CHANGED_POST, "extra": "ignored"})
+    )
+
+    result = run(posts.change_status(8, attrs))
+
+    assert result == CHANGED_POST
+    assert result["state"] == "published"
+    assert result["version"] == 5
+    assert result["status"] == "planned"
+    assert result["draft"] == LIVE_DRAFT
+    assert result["live"] == LIVE_POST["live"]
+    assert attrs == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    body = json.loads(request.content)
+    assert body["update_both"] is False
+    assert body["version"] == 4
+    assert body["status"] == "planned"
+    assert body["review"] == "status-review-token-8"
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {"preview", "publish", "unpublish", "status_preview"}
+        for call in respx_mock.calls
+    )
+
+
+@pytest.mark.case("RES-426")
+@pytest.mark.operation("posts.change_status")
+def test_posts_change_status_rejects_missing_or_stale_reviews_versions_permissions_and_retries(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    pauses: list[float] = []
+    client = make_client(access_token="tok")
+    readonly = make_client(access_token="sk-gist-read-only")
+    oauth = make_client(access_token="oauth-no-publish")
+    retrying = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    url = "https://api.getgist.com/posts/8/change_status"
+    encoded_url = "https://api.getgist.com/posts/p%2F1%20%2B%40%2Ev1/change_status"
+    draft_url = "https://api.getgist.com/posts/7/change_status"
+    missing_url = "https://api.getgist.com/posts/99/change_status"
+    change_body = {
+        "version": 4,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    invalid_bodies = [
+        {"status": "planned"},
+        {"version": 4, "status": "planned", "review": "   "},
+        {"version": "4", "status": "planned", "review": "status-review-token-8"},
+        {
+            "version": 4,
+            "status": "planned",
+            "review": "status-review-token-8",
+            "extra": True,
+        },
+        {"version": 4, "status": "blocked", "review": "status-review-token-8"},
+    ]
+    stale_review_body = {
+        "version": 4,
+        "status": "planned",
+        "update_both": False,
+        "review": "stale-status-review",
+    }
+    stale_version_body = {
+        "version": 3,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    mismatch_body = {
+        "version": 4,
+        "status": "in_progress",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    draft_body = {
+        "version": 2,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-7",
+    }
+    permission_body = {
+        "version": 5,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    retry_body = {
+        "version": 6,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    fail_body = {
+        "version": 7,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    timeout_body = {
+        "version": 8,
+        "status": "planned",
+        "update_both": False,
+        "review": "status-review-token-8",
+    }
+    conflict = {
+        "errors": [
+            {
+                "code": "not_valid",
+                "field": "post",
+                "value": None,
+                "message": "Feedback changed or already exists",
+            }
+        ]
+    }
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    readonly_error = {
+        "errors": [{"code": "action_forbidden", "message": "This API key is read only"}]
+    }
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    missing = {
+        "errors": [
+            {
+                "code": "not_found",
+                "field": None,
+                "value": None,
+                "message": "Couldn't find Post",
+            }
+        ]
+    }
+    unavailable = {"status": "error", "errors": "Unavailable"}
+    timeout = httpx.ReadTimeout("timed out")
+    retry_calls: list[int] = []
+    conflict_bodies = [stale_review_body, stale_version_body, mismatch_body]
+
+    def handle_change_status(request: httpx.Request) -> httpx.Response:
+        authorization = request.headers["authorization"]
+        body = json.loads(request.content)
+        if authorization == "Bearer sk-gist-read-only":
+            assert body == permission_body
+            return httpx.Response(403, json=readonly_error)
+        if authorization == "Bearer oauth-no-publish":
+            assert body == permission_body
+            return httpx.Response(403, json=forbidden)
+        assert authorization == "Bearer tok"
+        if body in invalid_bodies:
+            return httpx.Response(422, json=invalid)
+        if body in conflict_bodies:
+            return httpx.Response(409, json=conflict)
+        if body == retry_body:
+            retry_calls.append(1)
+            if len(retry_calls) == 1:
+                return httpx.Response(429, json={"message": "Too many requests"})
+            return httpx.Response(200, json={"post": CHANGED_POST})
+        if body == fail_body:
+            return httpx.Response(503, json=unavailable)
+        if body == timeout_body:
+            raise timeout
+        raise AssertionError(f"unexpected change_status body: {body!r}")
+
+    route = respx_mock.post(url).mock(side_effect=handle_change_status)
+    encoded_route = respx_mock.post(encoded_url).mock(
+        return_value=httpx.Response(422, json=invalid)
+    )
+    draft_route = respx_mock.post(draft_url).mock(return_value=httpx.Response(409, json=conflict))
+    missing_route = respx_mock.post(missing_url).mock(
+        return_value=httpx.Response(404, json=missing)
+    )
+
+    assert type(client.posts).__name__ == ("AsyncPosts" if mode == "async" else "Posts")
+    assert client.posts is client.posts
+    for invalid_id in (None, "", " ", ".", ".."):
+        message = "id is required" if invalid_id in (None, "", " ") else "id is invalid"
+        with pytest.raises(ValueError, match=f"^{message}$"):
+            run(client.posts.change_status(invalid_id, change_body))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(client.posts.change_status(8, "bad"))
+    assert len(respx_mock.calls) == 0
+
+    with pytest.raises(UnprocessableEntityError) as encoded_info:
+        run(client.posts.change_status("p/1 +@.v1", change_body))
+    error = encoded_info.value
+    assert error.status == 422
+    assert error.code == "invalid_record"
+    assert error.message == "Invalid Feedback parameters"
+    assert error.errors == invalid["errors"]
+    assert (
+        encoded_route.calls[0].request.url.raw_path == b"/posts/p%2F1%20%2B%40%2Ev1/change_status"
+    )
+    _expect_json(encoded_route.calls[0].request, change_body)
+
+    for payload in invalid_bodies:
+        with pytest.raises(UnprocessableEntityError) as invalid_info:
+            run(client.posts.change_status(8, payload))
+        error = invalid_info.value
+        assert error.status == 422
+        assert error.code == "invalid_record"
+        assert error.message == "Invalid Feedback parameters"
+        assert error.errors == invalid["errors"]
+
+    for payload in conflict_bodies:
+        with pytest.raises(ApiError) as conflict_info:
+            run(retrying.posts.change_status(8, payload))
+        error = conflict_info.value
+        assert type(error) is ApiError
+        assert error.status == 409
+        assert error.code == "not_valid"
+        assert error.message == "Feedback changed or already exists"
+        assert error.errors == conflict["errors"]
+        assert "tok" not in str(error)
+        assert "tok" not in repr(error)
+
+    with pytest.raises(ApiError) as draft_info:
+        run(client.posts.change_status(7, draft_body))
+    error = draft_info.value
+    assert type(error) is ApiError
+    assert error.status == 409
+    assert error.code == "not_valid"
+    assert error.message == "Feedback changed or already exists"
+    assert error.errors == conflict["errors"]
+
+    with pytest.raises(NotFoundError) as missing_info:
+        run(client.posts.change_status(99, change_body))
+    error = missing_info.value
+    assert error.status == 404
+    assert error.code == "not_found"
+    assert error.message == "Couldn't find Post"
+    assert error.errors == missing["errors"]
+
+    with pytest.raises(PermissionError) as readonly_info:
+        run(readonly.posts.change_status(8, permission_body))
+    error = readonly_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "This API key is read only"
+    assert "sk-gist-read-only" not in str(error)
+    assert "sk-gist-read-only" not in repr(error)
+
+    with pytest.raises(PermissionError) as oauth_info:
+        run(oauth.posts.change_status(8, permission_body))
+    error = oauth_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "Feedback access denied"
+    assert "oauth-no-publish" not in str(error)
+    assert "oauth-no-publish" not in repr(error)
+
+    assert run(retrying.posts.change_status(8, retry_body)) == CHANGED_POST
+
+    with pytest.raises(ServerError) as unavailable_info:
+        run(retrying.posts.change_status(8, fail_body))
+    error = unavailable_info.value
+    assert error.status == 503
+    assert error.message == "Unavailable"
+
+    with pytest.raises(ConnectionError) as timeout_info:
+        run(retrying.posts.change_status(8, timeout_body))
+    error = timeout_info.value
+    assert error.cause is timeout
+    assert str(error) == "read timeout: timed out"
+
+    _assert_no_tokens(
+        [client, retrying, readonly, oauth],
+        ("tok", "sk-gist-read-only", "oauth-no-publish"),
+    )
+    assert len(route.calls) == 14
+    assert len(encoded_route.calls) == 1
+    assert len(draft_route.calls) == 1
+    assert len(missing_route.calls) == 1
+    expected_payloads = [
+        *invalid_bodies,
+        stale_review_body,
+        stale_version_body,
+        mismatch_body,
+        permission_body,
+        permission_body,
+        retry_body,
+        retry_body,
+        fail_body,
+        timeout_body,
+    ]
+    expected_tokens = [
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+        "sk-gist-read-only",
+        "oauth-no-publish",
+        "tok",
+        "tok",
+        "tok",
+        "tok",
+    ]
+    assert [json.loads(call.request.content) for call in route.calls] == expected_payloads
+    assert [call.request.headers["authorization"] for call in route.calls] == [
+        f"Bearer {token}" for token in expected_tokens
+    ]
+    for call in route.calls:
+        assert call.request.method == "POST"
+        assert str(call.request.url) == url
+        assert call.request.headers["content-type"] == "application/json"
+    _expect_json(draft_route.calls[0].request, draft_body)
+    assert len(pauses) == 1
+    assert pauses[0] > 0
+    assert len(respx_mock.calls) == 17
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+    assert all(
+        call.request.url.path.split("/")[-1] not in {"preview", "publish", "unpublish"}
+        for call in respx_mock.calls
+    )
+    assert all(
+        call.request.url.path.split("/")[-1] != "status_preview" for call in respx_mock.calls
+    )
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)

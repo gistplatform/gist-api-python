@@ -203,6 +203,11 @@ EXPECTED_OPERATIONS: tuple[str, ...] = (
     "posts.find",
     "posts.create",
     "posts.update",
+    "posts.preview",
+    "posts.publish",
+    "posts.unpublish",
+    "posts.status_preview",
+    "posts.change_status",
 )
 OPERATION_COUNT = len(EXPECTED_OPERATIONS)
 _EXPECTED_CORE_CASES = tuple(f"CORE-{index:03d}" for index in range(1, 133))
@@ -344,6 +349,18 @@ _EXPECTED_POSTS_CASES = (
     "RES-415",
     "RES-416",
 )
+_EXPECTED_POST_PUBLICATION_CASES = (
+    "RES-417",
+    "RES-418",
+    "RES-419",
+    "RES-420",
+    "RES-421",
+    "RES-422",
+    "RES-423",
+    "RES-424",
+    "RES-425",
+    "RES-426",
+)
 EXPECTED_CASES = (
     _EXPECTED_CORE_CASES
     + _EXPECTED_BASE_RESOURCE_CASES
@@ -362,6 +379,7 @@ EXPECTED_CASES = (
     + _EXPECTED_BOARDS_CASES
     + _EXPECTED_ROADMAP_CASES
     + _EXPECTED_POSTS_CASES
+    + _EXPECTED_POST_PUBLICATION_CASES
 )
 CASE_PATTERN = re.compile(r"(?:CORE|RES)-\d{3}")
 _CLIENT_NON_OPERATIONS = frozenset({"DEFAULT_BASE_URL", "base_url", "close", "aclose"})
