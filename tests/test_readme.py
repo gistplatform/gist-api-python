@@ -112,6 +112,16 @@ README_NATIVE_INSIGHT = {
     "quote_start": 0,
     "quote_length": 18,
 }
+README_BOARD = {"id": 3, "name": "Feature requests"}
+README_POST = {
+    "id": 7,
+    "title": "Export filtered reports",
+    "body_html": "<p>Download the selected rows.</p>",
+    "board_id": 3,
+    "status": "planned",
+    "votes": 12,
+    "published_at": "2026-12-20T10:00:00.000Z",
+}
 
 REQUIRED_HEADINGS = (
     "Installation",
@@ -142,6 +152,7 @@ REQUIRED_HEADINGS = (
     "Ideas",
     "Idea issues",
     "Insights",
+    "Boards and roadmap",
     "Assets",
     "News",
     "Ecommerce",
@@ -313,6 +324,12 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "insights.update",
         "insights.extract",
         "insights.extraction",
+        "boards.list",
+        "boards.find",
+        "roadmap.list",
+        "roadmap.find",
+        "public post ID",
+        "Couldn't find Public_roadmap",
         "same full key",
         "read_insights",
         "write_insights",
@@ -345,7 +362,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "skip_notifications=False",
         "archived=True",
         "update_both=False",
-        "175 operations and 532 contract cases",
+        "179 operations and 540 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -1357,6 +1374,66 @@ def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
     )
     assert extraction_request.content == b""
     assert "content-type" not in extraction_request.headers
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync boards and roadmap example", "Async boards and roadmap example"],
+)
+def test_readme_boards_and_roadmap_examples_run_both_modes(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    boards_url = "https://api.getgist.com/boards?page=1&per_page=20"
+    board_url = "https://api.getgist.com/boards/3"
+    roadmap_url = "https://api.getgist.com/roadmap?board_id=3&status=planned&page=1&per_page=20"
+    post_url = "https://api.getgist.com/roadmap/7"
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        boards_route = mock.get(boards_url).mock(
+            return_value=httpx.Response(
+                200,
+                json={"boards": [README_BOARD], "total_count": 1, "pages": {}},
+            )
+        )
+        board_route = mock.get(board_url).mock(
+            return_value=httpx.Response(200, json={"board": README_BOARD})
+        )
+        roadmap_route = mock.get(roadmap_url).mock(
+            return_value=httpx.Response(
+                200,
+                json={"roadmap": [README_POST], "total_count": 1, "pages": {}},
+            )
+        )
+        post_route = mock.get(post_url).mock(
+            return_value=httpx.Response(200, json={"post": README_POST})
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == [
+        "board: 3 Feature requests",
+        "boards next: False",
+        "found board: Feature requests",
+        "post: 7 Export filtered reports planned",
+        "roadmap next: False",
+        "found post: 7 Export filtered reports 12",
+    ]
+    assert TOKEN not in output
+    for route, url in (
+        (boards_route, boards_url),
+        (board_route, board_url),
+        (roadmap_route, roadmap_url),
+        (post_route, post_url),
+    ):
+        assert route.call_count == 1
+        request = route.calls[0].request
+        assert request.method == "GET"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert str(request.url) == url
+        assert request.content == b""
+        assert "content-type" not in request.headers
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

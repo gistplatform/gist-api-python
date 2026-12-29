@@ -1,6 +1,6 @@
 # gist-sdk
 
-The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, idea issues, insights, news, file uploads and ecommerce.
+The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, idea issues, insights, boards, roadmap, news, file uploads and ecommerce.
 
 Install `gist-sdk` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
 
@@ -82,6 +82,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment, status, link/unlink, share and delete; customer `tickets.create` also needs `write_conversations`) |
 | `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
 | `idea_issues` | Yes, with `read_ideas` for `list`/`search`, `write_ideas` for `create`/`refresh`/`unlink`, `publish_feedback` for `update` and controlling sync links; `status_event` requires a token issued to the linked provider application's Gist OAuth grant. Read-only keys may list and search |
+| `boards`, `roadmap` | Yes, with `read_ideas` for `list`/`find`; workspace API keys, including read-only keys, may read |
 | `insights` | Yes, with `read_insights` for `list`/`find` and `write_insights` for `create`/`update`; `extract` and `extraction` are API-key only with a full workspace key. Read-only keys may read `list`/`find` |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
@@ -1567,6 +1568,90 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Boards and roadmap
+
+```python
+# Boards are paging-only: page/per_page, default per_page 50, maximum 60.
+boards = client.boards.list(page=1, per_page=20)
+for board in boards:
+    print(board["id"], board["name"])
+print(boards.pages)
+
+# Retrieve one board by id.
+board = client.boards.find(3)
+print(board["name"])
+
+# List live roadmap posts; optional board_id and status filters plus paging.
+roadmap = client.roadmap.list(board_id=3, status="planned", page=1, per_page=20)
+for post in roadmap:
+    print(post["id"], post["title"], post["status"])
+print(roadmap.pages)
+
+# Retrieve one live post by its public post ID (not the idea ID).
+post = client.roadmap.find(7)
+print(post["id"], post["title"], post["status"])
+```
+
+`boards.list(**params)` sends `GET /boards` and returns a `List`/`AsyncList`; boards accept paging only (`page` and `per_page`, default 50, maximum 60). `boards.find(id)` sends `GET /boards/{id}` and unwraps the `board` envelope. `roadmap.list(**params)` sends `GET /roadmap` and returns a `List`/`AsyncList` of live published posts; optional filters are `board_id` and `status` (`open`, `considering`, `planned`, `in_progress`, `shipped`, `not_planned`) plus paging. `roadmap.find(post_id)` sends `GET /roadmap/{post_id}` and unwraps the live `post` envelope.
+
+`boards.list`, `boards.find`, `roadmap.list` and `roadmap.find` require the `read_ideas` OAuth scope or a workspace API key; read-only keys may read. The API needs Feedback availability and a ready portal; otherwise, and for a hidden workspace, it returns `NotFoundError` (`404`, message `Couldn't find Public_roadmap`). `boards.list` is paging only—passing board filters such as `board_id` or `q` raises `UnprocessableEntityError` (`422`, code `invalid_record`, message `Invalid Feedback parameters`). `roadmap.list` accepts only `board_id` and `status` plus paging; invalid filters or paging raise `422` `UnprocessableEntityError`, and unknown boards return an empty page. Both lists retain filters and paging in page links, leave `total_count` on the wire outside the page object, and fetch `next_page()` or `auto_paging_iter()` lazily. `roadmap.find` looks up by the public post ID, never the idea ID, and returns the live `id`, `title`, `body_html`, `board_id`, `status`, `votes` and `published_at`; a missing, draft or unpublished post raises `NotFoundError` (`404`, message `Couldn't find Public_roadmap`) without a draft lookup or fallback to `/posts`. Unknown response fields are preserved. Path IDs reject missing, blank, `.` and `..` locally with `ValueError` before any request, percent-encode each segment once, and follow the shared GET retry rules.
+
+### Sync boards and roadmap example
+
+```python
+import os
+
+from gist_api import Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    boards = client.boards.list(page=1, per_page=20)
+    for board in boards:
+        print("board:", board["id"], board["name"])
+    print("boards next:", boards.has_next_page)
+
+    board = client.boards.find(3)
+    print("found board:", board["name"])
+
+    roadmap = client.roadmap.list(board_id=3, status="planned", page=1, per_page=20)
+    for post in roadmap:
+        print("post:", post["id"], post["title"], post["status"])
+    print("roadmap next:", roadmap.has_next_page)
+
+    post = client.roadmap.find(7)
+    print("found post:", post["id"], post["title"], post["votes"])
+```
+
+### Async boards and roadmap example
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        boards = await client.boards.list(page=1, per_page=20)
+        async for board in boards:
+            print("board:", board["id"], board["name"])
+        print("boards next:", boards.has_next_page)
+
+        board = await client.boards.find(3)
+        print("found board:", board["name"])
+
+        roadmap = await client.roadmap.list(board_id=3, status="planned", page=1, per_page=20)
+        async for post in roadmap:
+            print("post:", post["id"], post["title"], post["status"])
+        print("roadmap next:", roadmap.has_next_page)
+
+        post = await client.roadmap.find(7)
+        print("found post:", post["id"], post["title"], post["votes"])
+
+
+asyncio.run(main())
+```
+
 ## Assets
 
 ```python
@@ -1842,7 +1927,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (175 operations and 532 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (179 operations and 540 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

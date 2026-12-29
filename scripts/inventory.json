@@ -174,7 +174,11 @@
     "insights.create",
     "insights.update",
     "insights.extract",
-    "insights.extraction"
+    "insights.extraction",
+    "boards.list",
+    "boards.find",
+    "roadmap.list",
+    "roadmap.find"
   ],
   "cases": [
     "CORE-001",
@@ -708,6 +712,14 @@
     "RES-397",
     "RES-398",
     "RES-399",
-    "RES-400"
+    "RES-400",
+    "RES-401",
+    "RES-402",
+    "RES-403",
+    "RES-404",
+    "RES-405",
+    "RES-406",
+    "RES-407",
+    "RES-408"
   ]
 }

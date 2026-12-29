@@ -7,6 +7,7 @@ from ._validation import DEFAULT_BASE_URL
 from .resources.article_redirects import ArticleRedirects, AsyncArticleRedirects
 from .resources.articles import Articles, AsyncArticles
 from .resources.assets import Assets, AsyncAssets
+from .resources.boards import AsyncBoards, Boards
 from .resources.campaigns import AsyncCampaigns, Campaigns
 from .resources.collections import AsyncCollections, Collections
 from .resources.companies import AsyncCompanies, Companies
@@ -25,6 +26,7 @@ from .resources.news_centers import AsyncNewsCenters, NewsCenters
 from .resources.news_items import AsyncNewsItems, NewsItems
 from .resources.notes import AsyncNotes, Notes
 from .resources.pipelines import AsyncPipelines, Pipelines
+from .resources.roadmap import AsyncRoadmap, Roadmap
 from .resources.segments import AsyncSegments, Segments
 from .resources.stages import AsyncStages, Stages
 from .resources.subscription_types import AsyncSubscriptionTypes, SubscriptionTypes
@@ -75,6 +77,8 @@ class Client:
         self.tickets = Tickets(self._transport)
         self.ideas = Ideas(self._transport)
         self.idea_issues = IdeaIssues(self._transport)
+        self.boards = Boards(self._transport)
+        self.roadmap = Roadmap(self._transport)
         self.insights = Insights(self._transport)
         self.assets = Assets(self._transport)
         self.articles = Articles(self._transport)
@@ -157,6 +161,8 @@ class AsyncClient:
         self.tickets = AsyncTickets(self._transport)
         self.ideas = AsyncIdeas(self._transport)
         self.idea_issues = AsyncIdeaIssues(self._transport)
+        self.boards = AsyncBoards(self._transport)
+        self.roadmap = AsyncRoadmap(self._transport)
         self.insights = AsyncInsights(self._transport)
         self.assets = AsyncAssets(self._transport)
         self.articles = AsyncArticles(self._transport)
