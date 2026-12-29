@@ -2020,3 +2020,670 @@ def test_ticket_private_activity_never_retries_lost_response_or_503_with_retries
     _expect_json(note_route.calls[0].request, note_body)
     _expect_json(assign_route.calls[0].request, assign_body)
     _expect_json(status_route.calls[0].request, status_body)
+
+
+@pytest.mark.case("RES-355")
+@pytest.mark.operation("tickets.link")
+def test_tickets_link_links_conversation_with_actor_and_unwraps_ticket_envelope(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/7/link"
+    linked = {**TICKET, "linked_conversation_id": 42}
+    payload = {"conversation_id": 42, "from": {"type": "bot"}}
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"ticket": linked, "extra": "ignored"})
+    )
+
+    result = run(tickets.link(7, conversation_id=42, from_={"type": "bot"}))
+
+    assert result == linked
+    assert result["linked_conversation_id"] == 42
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    assert len(respx_mock.calls) == 1
+
+
+@pytest.mark.case("RES-356")
+@pytest.mark.operation("tickets.link")
+def test_tickets_link_rejects_conversation_with_different_contact(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/7/link"
+    payload = {"conversation_id": 43}
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(
+            422,
+            json={
+                "errors": [
+                    {
+                        "code": "other_contact",
+                        "message": "Choose a conversation with the same contact.",
+                    }
+                ]
+            },
+        )
+    )
+
+    with pytest.raises(UnprocessableEntityError) as exc_info:
+        run(tickets.link(7, conversation_id=43))
+
+    error = exc_info.value
+    assert error.status == 422
+    assert error.code == "other_contact"
+    assert error.message == "Choose a conversation with the same contact."
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+
+
+@pytest.mark.case("RES-357")
+@pytest.mark.operation("tickets.unlink")
+def test_tickets_unlink_sends_conversation_id_and_actor_in_delete_json_body(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/7/link"
+    unlinked = {**TICKET, "linked_conversation_id": None}
+    payload = {"conversation_id": 42, "teammate_id": 5}
+    route = respx_mock.delete(url).mock(
+        return_value=httpx.Response(200, json={"ticket": unlinked, "extra": "ignored"})
+    )
+
+    result = run(tickets.unlink(7, conversation_id=42, teammate_id=5))
+
+    assert result == unlinked
+    assert result["linked_conversation_id"] is None
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "DELETE"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    assert len(respx_mock.calls) == 1
+
+
+@pytest.mark.case("RES-358")
+@pytest.mark.operation("tickets.unlink")
+def test_tickets_unlink_keeps_conversation_id_out_of_query_and_surfaces_shared_refusal(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/8/link"
+    shared_url = "https://api.getgist.com/tickets/9/link"
+    unlinked = {**TICKET, "id": 8, "linked_conversation_id": None}
+    payload = {"conversation_id": 42}
+    route = respx_mock.delete(url).mock(return_value=httpx.Response(200, json={"ticket": unlinked}))
+    shared_route = respx_mock.delete(shared_url).mock(
+        return_value=httpx.Response(
+            422,
+            json={
+                "errors": [
+                    {
+                        "code": "shared",
+                        "message": "A shared ticket cannot be unlinked or moved.",
+                    }
+                ]
+            },
+        )
+    )
+
+    result = run(tickets.unlink(8, conversation_id=42))
+    with pytest.raises(UnprocessableEntityError) as exc_info:
+        run(tickets.unlink(9, conversation_id=42))
+
+    error = exc_info.value
+    assert result == unlinked
+    assert result["linked_conversation_id"] is None
+    assert error.status == 422
+    assert error.code == "shared"
+    assert error.message == "A shared ticket cannot be unlinked or moved."
+    assert len(route.calls) == 1
+    assert len(shared_route.calls) == 1
+    assert str(route.calls[0].request.url) == url
+    assert str(shared_route.calls[0].request.url) == shared_url
+    for call in (route.calls[0], shared_route.calls[0]):
+        request = call.request
+        assert request.method == "DELETE"
+        assert request.headers["authorization"] == "Bearer tok"
+        _expect_json(request, payload)
+    assert len(respx_mock.calls) == 2
+
+
+@pytest.mark.case("RES-359")
+@pytest.mark.operation("tickets.share")
+def test_tickets_share_shares_ticket_with_actor_and_unwraps_ticket_envelope(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/7/share"
+    shared = {**TICKET, "shared": True}
+    payload = {"from": {"type": "bot"}}
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"ticket": shared, "extra": "ignored"})
+    )
+
+    result = run(tickets.share(7, from_={"type": "bot"}))
+
+    assert result == shared
+    assert result["shared"] is True
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+
+
+@pytest.mark.case("RES-360")
+@pytest.mark.operation("tickets.share")
+def test_tickets_share_allows_omitted_attrs_and_surfaces_shared_ticket_refusal(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/8/share"
+    refused_url = "https://api.getgist.com/tickets/7/share"
+    shared = {**TICKET, "id": 8, "shared": True}
+    route = respx_mock.post(url).mock(return_value=httpx.Response(200, json={"ticket": shared}))
+    refused_route = respx_mock.post(refused_url).mock(
+        return_value=httpx.Response(
+            422,
+            json={
+                "errors": [
+                    {
+                        "code": "already_shared",
+                        "message": "This conversation already shares a ticket.",
+                    }
+                ]
+            },
+        )
+    )
+
+    result = run(tickets.share(8))
+    with pytest.raises(UnprocessableEntityError) as exc_info:
+        run(tickets.share(7))
+
+    error = exc_info.value
+    assert result == shared
+    assert result["shared"] is True
+    assert error.status == 422
+    assert error.code == "already_shared"
+    assert error.message == "This conversation already shares a ticket."
+    assert len(route.calls) == 1
+    assert len(refused_route.calls) == 1
+    assert str(route.calls[0].request.url) == url
+    assert str(refused_route.calls[0].request.url) == refused_url
+    for call in (route.calls[0], refused_route.calls[0]):
+        request = call.request
+        assert request.method == "POST"
+        assert request.headers["authorization"] == "Bearer tok"
+        _expect_json(request, {})
+    assert len(respx_mock.calls) == 2
+
+
+@pytest.mark.case("RES-361")
+@pytest.mark.operation("tickets.delete")
+def test_tickets_delete_sends_no_body_and_returns_deleted_ticket(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/7"
+    deleted = {**TICKET, "title": "Deleted ticket"}
+    route = respx_mock.delete(url).mock(
+        return_value=httpx.Response(200, json={"ticket": deleted, "extra": "ignored"})
+    )
+
+    result = run(tickets.delete(7))
+
+    assert result == deleted
+    assert result["id"] == 7
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "DELETE"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    assert request.content == b""
+    assert "content-type" not in request.headers
+    assert len(respx_mock.calls) == 1
+
+
+@pytest.mark.case("RES-362")
+@pytest.mark.operation("tickets.delete")
+def test_tickets_delete_accepts_actor_body_and_never_replays_lost_response(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/7"
+    deleted = {**TICKET, "id": 7, "title": "Deleted"}
+    payload = {"from": {"type": "bot"}}
+    route = respx_mock.delete(url).mock(return_value=httpx.Response(200, json={"ticket": deleted}))
+
+    result = run(tickets.delete(7, from_={"type": "bot"}))
+
+    assert result == deleted
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "DELETE"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+
+    retrying = make_client(access_token="tok", max_retries=2)
+    lost_url = "https://api.getgist.com/tickets/8"
+    timeout = httpx.ReadTimeout("timed out")
+    lost_route = respx_mock.delete(lost_url).mock(side_effect=timeout)
+
+    with pytest.raises(ConnectionError) as lost:
+        run(retrying.tickets.delete(8))
+
+    assert lost.value.cause is timeout
+    assert len(lost_route.calls) == 1
+    assert len(respx_mock.calls) == 2
+
+
+@pytest.mark.operation("tickets.link")
+@pytest.mark.operation("tickets.unlink")
+@pytest.mark.operation("tickets.share")
+@pytest.mark.operation("tickets.delete")
+def test_ticket_link_share_delete_rejects_invalid_ids_and_bad_attrs_before_io(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    ticket_calls = [
+        lambda value: tickets.link(value, conversation_id=42),
+        lambda value: tickets.unlink(value, conversation_id=42),
+        lambda value: tickets.share(value),
+    ]
+    for value, pattern in (
+        (None, "^ticket_id is required$"),
+        ("", "^ticket_id is required$"),
+        ("   ", "^ticket_id is required$"),
+        (".", "^ticket_id is invalid$"),
+        ("..", "^ticket_id is invalid$"),
+    ):
+        for call in ticket_calls:
+            with pytest.raises(ValueError, match=pattern):
+                run(call(value))
+        id_pattern = pattern.replace("ticket_id", "id")
+        with pytest.raises(ValueError, match=id_pattern):
+            run(tickets.delete(value))
+    for call in ticket_calls:
+        with pytest.raises(TypeError, match="^ticket_id must be a string or integer$"):
+            run(call(True))
+    with pytest.raises(TypeError, match="^id must be a string or integer$"):
+        run(tickets.delete(True))
+    for bad_attrs in (
+        lambda: tickets.link(7, "bad"),
+        lambda: tickets.unlink(7, "bad"),
+        lambda: tickets.share(7, "bad"),
+        lambda: tickets.delete(7, "bad"),
+    ):
+        with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+            run(bad_attrs())
+
+    assert len(respx_mock.calls) == 0
+
+
+@pytest.mark.operation("tickets.link")
+@pytest.mark.operation("tickets.unlink")
+@pytest.mark.operation("tickets.share")
+@pytest.mark.operation("tickets.delete")
+def test_ticket_link_share_delete_merges_attribute_maps_and_preserves_from_mapping(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    link_url = "https://api.getgist.com/tickets/7/link"
+    unlink_url = "https://api.getgist.com/tickets/8/link"
+    share_url = "https://api.getgist.com/tickets/9/share"
+    delete_url = "https://api.getgist.com/tickets/10"
+    empty_delete_url = "https://api.getgist.com/tickets/11"
+    link_route = respx_mock.post(link_url).mock(
+        return_value=httpx.Response(200, json={"ticket": TICKET})
+    )
+    unlink_route = respx_mock.delete(unlink_url).mock(
+        return_value=httpx.Response(200, json={"ticket": TICKET})
+    )
+    share_route = respx_mock.post(share_url).mock(
+        return_value=httpx.Response(200, json={"ticket": TICKET})
+    )
+    delete_route = respx_mock.delete(delete_url).mock(
+        return_value=httpx.Response(200, json={"ticket": TICKET})
+    )
+    empty_delete_route = respx_mock.delete(empty_delete_url).mock(
+        return_value=httpx.Response(200, json={"ticket": TICKET})
+    )
+    link_attrs = {
+        "conversation_id": 42,
+        "from_": "literal",
+        "from": {"type": "teammate", "teammate_id": 5},
+    }
+    unlink_attrs = {
+        "conversation_id": 42,
+        "from": {"type": "teammate", "teammate_id": 5},
+        "teammate_id": 5,
+    }
+    share_attrs = {
+        "from": {"type": "teammate", "teammate_id": 5},
+        "from_": "literal",
+    }
+    delete_attrs = {
+        "from": {"type": "teammate", "teammate_id": 5},
+        "from_": "literal",
+    }
+    snapshots = [
+        copy.deepcopy(link_attrs),
+        copy.deepcopy(unlink_attrs),
+        copy.deepcopy(share_attrs),
+        copy.deepcopy(delete_attrs),
+    ]
+
+    run(tickets.link(7, link_attrs, conversation_id=43, from_={"type": "bot"}))
+    run(tickets.unlink(8, unlink_attrs, conversation_id=43, email="ada@example.com"))
+    run(tickets.share(9, share_attrs, from_={"type": "bot"}))
+    run(tickets.delete(10, delete_attrs, email="ada@example.com"))
+    run(tickets.delete(11, {}))
+
+    assert [link_attrs, unlink_attrs, share_attrs, delete_attrs] == snapshots
+    _expect_json(
+        link_route.calls[0].request,
+        {"conversation_id": 43, "from_": "literal", "from": {"type": "bot"}},
+    )
+    _expect_json(
+        unlink_route.calls[0].request,
+        {
+            "conversation_id": 43,
+            "from": {"type": "teammate", "teammate_id": 5},
+            "teammate_id": 5,
+            "email": "ada@example.com",
+        },
+    )
+    _expect_json(
+        share_route.calls[0].request,
+        {"from": {"type": "bot"}, "from_": "literal"},
+    )
+    _expect_json(
+        delete_route.calls[0].request,
+        {
+            "from": {"type": "teammate", "teammate_id": 5},
+            "from_": "literal",
+            "email": "ada@example.com",
+        },
+    )
+    empty_request = empty_delete_route.calls[0].request
+    assert empty_request.method == "DELETE"
+    assert empty_request.content == b""
+    assert "content-type" not in empty_request.headers
+    assert len(link_route.calls) == 1
+    assert len(unlink_route.calls) == 1
+    assert len(share_route.calls) == 1
+    assert len(delete_route.calls) == 1
+    assert len(empty_delete_route.calls) == 1
+
+
+@pytest.mark.operation("tickets.link")
+@pytest.mark.operation("tickets.unlink")
+@pytest.mark.operation("tickets.share")
+@pytest.mark.operation("tickets.delete")
+def test_ticket_link_share_delete_maps_unlink_body_auth_permission_unavailable_and_refusals(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    unlink_url = "https://api.getgist.com/tickets/7/link"
+    link_url = "https://api.getgist.com/tickets/8/link"
+    share_url = "https://api.getgist.com/tickets/9/share"
+    delete_url = "https://api.getgist.com/tickets/10"
+    customer_url = "https://api.getgist.com/tickets/11/link"
+    unlink_route = respx_mock.delete(unlink_url).mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "errors": [
+                    {
+                        "code": "invalid_parameters",
+                        "message": "Provide conversation_id in the JSON body.",
+                    }
+                ]
+            },
+        )
+    )
+    link_route = respx_mock.post(link_url).mock(
+        return_value=httpx.Response(
+            401,
+            json={
+                "errors": [
+                    {
+                        "code": "authentication_failed",
+                        "message": "Access token is missing in the request",
+                    }
+                ]
+            },
+        )
+    )
+    share_route = respx_mock.post(share_url).mock(
+        return_value=httpx.Response(
+            403,
+            json={
+                "errors": [
+                    {
+                        "code": "action_forbidden",
+                        "message": "This API key is read only",
+                    }
+                ]
+            },
+        )
+    )
+    delete_route = respx_mock.delete(delete_url).mock(
+        return_value=httpx.Response(
+            404,
+            json={
+                "errors": [
+                    {
+                        "code": "not_found",
+                        "field": "id",
+                        "value": "10",
+                        "message": "Couldn't find Ticket",
+                    }
+                ]
+            },
+        )
+    )
+    customer_route = respx_mock.post(customer_url).mock(
+        return_value=httpx.Response(
+            422,
+            json={
+                "errors": [
+                    {
+                        "code": "use_conversation",
+                        "message": "Use the conversation for this customer ticket.",
+                    }
+                ]
+            },
+        )
+    )
+
+    with pytest.raises(BadRequestError) as bad_request:
+        run(tickets.unlink(7, conversation_id=42))
+    assert bad_request.value.status == 400
+    assert bad_request.value.code == "invalid_parameters"
+    assert bad_request.value.message == "Provide conversation_id in the JSON body."
+    with pytest.raises(AuthenticationError) as authentication:
+        run(tickets.link(8, conversation_id=42))
+    assert authentication.value.status == 401
+    assert authentication.value.code == "authentication_failed"
+    assert authentication.value.message == "Access token is missing in the request"
+    with pytest.raises(PermissionError) as permission:
+        run(tickets.share(9))
+    assert permission.value.status == 403
+    assert permission.value.code == "action_forbidden"
+    assert permission.value.message == "This API key is read only"
+    with pytest.raises(NotFoundError) as not_found:
+        run(tickets.delete(10))
+    assert not_found.value.status == 404
+    assert not_found.value.code == "not_found"
+    assert not_found.value.message == "Couldn't find Ticket"
+    with pytest.raises(UnprocessableEntityError) as customer:
+        run(tickets.link(11, conversation_id=43))
+    assert customer.value.status == 422
+    assert customer.value.code == "use_conversation"
+    assert customer.value.message == "Use the conversation for this customer ticket."
+
+    assert len(unlink_route.calls) == 1
+    assert len(link_route.calls) == 1
+    assert len(share_route.calls) == 1
+    assert len(delete_route.calls) == 1
+    assert len(customer_route.calls) == 1
+    _expect_json(unlink_route.calls[0].request, {"conversation_id": 42})
+    _expect_json(link_route.calls[0].request, {"conversation_id": 42})
+    _expect_json(share_route.calls[0].request, {})
+    assert delete_route.calls[0].request.content == b""
+    assert "content-type" not in delete_route.calls[0].request.headers
+    _expect_json(customer_route.calls[0].request, {"conversation_id": 43})
+    assert len(respx_mock.calls) == 5
+    assert all("/conversations/" not in str(call.request.url) for call in respx_mock.calls)
+
+
+@pytest.mark.operation("tickets.link")
+@pytest.mark.operation("tickets.unlink")
+@pytest.mark.operation("tickets.share")
+@pytest.mark.operation("tickets.delete")
+def test_ticket_link_share_delete_retries_429_on_writes(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    pauses: list[float] = []
+    client = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    link_url = "https://api.getgist.com/tickets/7/link"
+    unlink_url = "https://api.getgist.com/tickets/8/link"
+    share_url = "https://api.getgist.com/tickets/9/share"
+    delete_url = "https://api.getgist.com/tickets/10"
+    linked = {**TICKET, "id": 7, "linked_conversation_id": 42}
+    unlinked = {**TICKET, "id": 8, "linked_conversation_id": None}
+    shared = {**TICKET, "id": 9, "shared": True}
+    deleted = {**TICKET, "id": 10, "title": "Deleted"}
+    link_body = {"conversation_id": 42}
+    unlink_body = {"conversation_id": 42}
+    link_route = respx_mock.post(link_url).mock(
+        side_effect=[
+            httpx.Response(429, json={"message": "Too many requests"}),
+            httpx.Response(200, json={"ticket": linked}),
+        ]
+    )
+    unlink_route = respx_mock.delete(unlink_url).mock(
+        side_effect=[
+            httpx.Response(429, json={"message": "Too many requests"}),
+            httpx.Response(200, json={"ticket": unlinked}),
+        ]
+    )
+    share_route = respx_mock.post(share_url).mock(
+        side_effect=[
+            httpx.Response(429, json={"message": "Too many requests"}),
+            httpx.Response(200, json={"ticket": shared}),
+        ]
+    )
+    delete_route = respx_mock.delete(delete_url).mock(
+        side_effect=[
+            httpx.Response(429, json={"message": "Too many requests"}),
+            httpx.Response(200, json={"ticket": deleted}),
+        ]
+    )
+
+    assert run(client.tickets.link(7, conversation_id=42)) == linked
+    assert run(client.tickets.unlink(8, conversation_id=42)) == unlinked
+    assert run(client.tickets.share(9)) == shared
+    assert run(client.tickets.delete(10)) == deleted
+
+    assert len(link_route.calls) == 2
+    assert len(unlink_route.calls) == 2
+    assert len(share_route.calls) == 2
+    assert len(delete_route.calls) == 2
+    for call in link_route.calls:
+        _expect_json(call.request, link_body)
+    for call in unlink_route.calls:
+        _expect_json(call.request, unlink_body)
+    for call in share_route.calls:
+        _expect_json(call.request, {})
+    for call in delete_route.calls:
+        assert call.request.content == b""
+        assert "content-type" not in call.request.headers
+    assert len(pauses) == 4
+    assert all(seconds > 0 for seconds in pauses)
+
+
+@pytest.mark.operation("tickets.link")
+@pytest.mark.operation("tickets.unlink")
+@pytest.mark.operation("tickets.share")
+@pytest.mark.operation("tickets.delete")
+def test_ticket_link_share_delete_never_retries_lost_response_or_503_with_retries_enabled(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="tok", max_retries=2)
+    link_url = "https://api.getgist.com/tickets/7/link"
+    unlink_url = "https://api.getgist.com/tickets/8/link"
+    share_url = "https://api.getgist.com/tickets/9/share"
+    delete_url = "https://api.getgist.com/tickets/10"
+    link_body = {"conversation_id": 42}
+    unlink_body = {"conversation_id": 42}
+    link_timeout = httpx.ReadTimeout("timed out")
+    share_timeout = httpx.ReadTimeout("timed out")
+    link_route = respx_mock.post(link_url).mock(side_effect=link_timeout)
+    unlink_route = respx_mock.delete(unlink_url).mock(
+        return_value=httpx.Response(503, json={"status": "error", "errors": "Unavailable"})
+    )
+    share_route = respx_mock.post(share_url).mock(side_effect=share_timeout)
+    delete_route = respx_mock.delete(delete_url).mock(
+        return_value=httpx.Response(503, json={"status": "error", "errors": "Unavailable"})
+    )
+
+    with pytest.raises(ConnectionError) as link_lost:
+        run(client.tickets.link(7, conversation_id=42))
+    assert link_lost.value.cause is link_timeout
+    with pytest.raises(ServerError) as unlink_unavailable:
+        run(client.tickets.unlink(8, conversation_id=42))
+    assert unlink_unavailable.value.status == 503
+    assert unlink_unavailable.value.message == "Unavailable"
+    with pytest.raises(ConnectionError) as share_lost:
+        run(client.tickets.share(9))
+    assert share_lost.value.cause is share_timeout
+    with pytest.raises(ServerError) as delete_unavailable:
+        run(client.tickets.delete(10))
+    assert delete_unavailable.value.status == 503
+    assert delete_unavailable.value.message == "Unavailable"
+
+    assert len(link_route.calls) == 1
+    assert len(unlink_route.calls) == 1
+    assert len(share_route.calls) == 1
+    assert len(delete_route.calls) == 1
+    _expect_json(link_route.calls[0].request, link_body)
+    _expect_json(unlink_route.calls[0].request, unlink_body)
+    _expect_json(share_route.calls[0].request, {})
+    assert delete_route.calls[0].request.content == b""
+    assert "content-type" not in delete_route.calls[0].request.headers

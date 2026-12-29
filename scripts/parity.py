@@ -172,6 +172,10 @@ EXPECTED_OPERATIONS: tuple[str, ...] = (
     "tickets.add_note",
     "tickets.assign",
     "tickets.change_status",
+    "tickets.link",
+    "tickets.unlink",
+    "tickets.share",
+    "tickets.delete",
 )
 OPERATION_COUNT = len(EXPECTED_OPERATIONS)
 _EXPECTED_CORE_CASES = tuple(f"CORE-{index:03d}" for index in range(1, 133))
@@ -233,6 +237,16 @@ _EXPECTED_TICKET_PRIVATE_CASES = (
     "RES-353",
     "RES-354",
 )
+_EXPECTED_TICKET_LINK_SHARE_DELETE_CASES = (
+    "RES-355",
+    "RES-356",
+    "RES-357",
+    "RES-358",
+    "RES-359",
+    "RES-360",
+    "RES-361",
+    "RES-362",
+)
 EXPECTED_CASES = (
     _EXPECTED_CORE_CASES
     + _EXPECTED_BASE_RESOURCE_CASES
@@ -242,6 +256,7 @@ EXPECTED_CASES = (
     + _EXPECTED_TICKET_SEARCH_CASES
     + _EXPECTED_TICKET_WRITE_CASES
     + _EXPECTED_TICKET_PRIVATE_CASES
+    + _EXPECTED_TICKET_LINK_SHARE_DELETE_CASES
 )
 CASE_PATTERN = re.compile(r"(?:CORE|RES)-\d{3}")
 _CLIENT_NON_OPERATIONS = frozenset({"DEFAULT_BASE_URL", "base_url", "close", "aclose"})

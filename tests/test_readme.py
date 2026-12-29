@@ -189,14 +189,20 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "tickets.add_note",
         "tickets.assign",
         "tickets.change_status",
+        "tickets.link",
+        "tickets.unlink",
+        "tickets.share",
+        "tickets.delete",
         "internal_ticket_notes_only",
+        "other_contact",
+        "already_shared",
         "use_conversation",
         "read_tickets",
         "write_tickets",
         "write_conversations",
         "skip_notifications=False",
         "archived=True",
-        "152 operations and 486 contract cases",
+        "156 operations and 494 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -592,6 +598,82 @@ def test_readme_ticket_private_activity_examples_read_notes_assign_and_change_st
         "teammate_id": 5,
     }
     assert all("/conversations/" not in str(request.url) for request in requests)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync ticket link, share and delete example", "Async ticket link, share and delete example"],
+)
+def test_readme_ticket_link_share_delete_examples_use_distinct_tickets_and_show_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    linked = {"id": 7, "linked_conversation_id": 42}
+    unlinked = {"id": 7, "linked_conversation_id": None}
+    shared = {"id": 8, "shared": True}
+    deleted = {"id": 9, "title": "Deleted ticket"}
+    refusal = {
+        "errors": [
+            {
+                "code": "other_contact",
+                "message": "Choose a conversation with the same contact.",
+            }
+        ]
+    }
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        link_route = mock.post("https://api.getgist.com/tickets/7/link").mock(
+            return_value=httpx.Response(200, json={"ticket": linked})
+        )
+        unlink_route = mock.delete("https://api.getgist.com/tickets/7/link").mock(
+            return_value=httpx.Response(200, json={"ticket": unlinked})
+        )
+        share_route = mock.post("https://api.getgist.com/tickets/8/share").mock(
+            return_value=httpx.Response(200, json={"ticket": shared})
+        )
+        delete_route = mock.delete("https://api.getgist.com/tickets/9").mock(
+            return_value=httpx.Response(200, json={"ticket": deleted})
+        )
+        refused_link_route = mock.post("https://api.getgist.com/tickets/10/link").mock(
+            return_value=httpx.Response(422, json=refusal)
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == ["42", "None", "True", "9", "422 other_contact"]
+    assert link_route.call_count == 1
+    assert unlink_route.call_count == 1
+    assert share_route.call_count == 1
+    assert delete_route.call_count == 1
+    assert refused_link_route.call_count == 1
+    requests = [
+        call.request
+        for route in (link_route, unlink_route, share_route, delete_route, refused_link_route)
+        for call in route.calls
+    ]
+    assert all(request.headers["authorization"] == f"Bearer {TOKEN}" for request in requests)
+    assert link_route.calls[0].request.method == "POST"
+    assert unlink_route.calls[0].request.method == "DELETE"
+    assert share_route.calls[0].request.method == "POST"
+    assert delete_route.calls[0].request.method == "DELETE"
+    assert refused_link_route.calls[0].request.method == "POST"
+    assert link_route.calls[0].request.headers["content-type"] == "application/json"
+    assert unlink_route.calls[0].request.headers["content-type"] == "application/json"
+    assert share_route.calls[0].request.headers["content-type"] == "application/json"
+    assert refused_link_route.calls[0].request.headers["content-type"] == "application/json"
+    assert json.loads(link_route.calls[0].request.content) == {
+        "conversation_id": 42,
+        "from": {"type": "bot"},
+    }
+    assert json.loads(unlink_route.calls[0].request.content) == {
+        "conversation_id": 42,
+        "teammate_id": 5,
+    }
+    assert json.loads(share_route.calls[0].request.content) == {}
+    assert delete_route.calls[0].request.content == b""
+    assert "content-type" not in delete_route.calls[0].request.headers
+    assert json.loads(refused_link_route.calls[0].request.content) == {"conversation_id": 43}
+    assert all("?" not in str(request.url) for request in requests)
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

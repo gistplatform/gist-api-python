@@ -125,6 +125,75 @@ class Tickets(BaseResource):
             ),
         )
 
+    def link(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            self._post(
+                path("tickets", ticket, "link"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    def unlink(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            self._delete(
+                path("tickets", ticket, "link"),
+                body=merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    def share(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            self._post(
+                path("tickets", ticket, "share"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    def delete(
+        self,
+        id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(id)
+        body = merge_attributes(attrs, kwargs, sender=True)
+        return cast(
+            dict[str, Any],
+            self._delete(
+                path("tickets", ticket),
+                body=body or None,
+                envelope="ticket",
+            ),
+        )
+
 
 class AsyncTickets(AsyncBaseResource):
     async def list(self, **params: Any) -> AsyncList:
@@ -232,6 +301,75 @@ class AsyncTickets(AsyncBaseResource):
             await self._patch(
                 path("tickets", ticket, "status"),
                 merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    async def link(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            await self._post(
+                path("tickets", ticket, "link"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    async def unlink(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            await self._delete(
+                path("tickets", ticket, "link"),
+                body=merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    async def share(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            await self._post(
+                path("tickets", ticket, "share"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    async def delete(
+        self,
+        id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(id)
+        body = merge_attributes(attrs, kwargs, sender=True)
+        return cast(
+            dict[str, Any],
+            await self._delete(
+                path("tickets", ticket),
+                body=body or None,
                 envelope="ticket",
             ),
         )

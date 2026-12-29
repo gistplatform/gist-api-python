@@ -79,7 +79,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `events.list` | Yes |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
-| `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment and status; customer `tickets.create` also needs `write_conversations`) |
+| `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment, status, link/unlink, share and delete; customer `tickets.create` also needs `write_conversations`) |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -624,6 +624,7 @@ client.conversations.convert_to_ticket(42, ticket_type_id=9, title="Charged twic
 client.tickets.update(7, title="Recount", skip_notifications=False)
 
 import time
+
 # Read private notes on an internal ticket (read_tickets or read-only key)
 notes = client.tickets.messages(7, page=1, per_page=50, order_by="created_at", order="desc")
 for note in notes:
@@ -640,11 +641,23 @@ client.tickets.assign(7, assignee_id=9, assignee_type="team")
 client.tickets.assign(7, assignee_id=None)
 
 # Change state; snoozing needs a future Unix timestamp
-client.tickets.change_status(7, state="snoozed", snooze_until=int(time.time()) + 3600, email="ada@example.com")
+client.tickets.change_status(
+    7, state="snoozed", snooze_until=int(time.time()) + 3600, email="ada@example.com"
+)
 client.tickets.change_status(7, state="closed", from_={"type": "bot"})
+
+# Link or unlink an inbox conversation (conversation_id goes in the JSON body; unlink never uses the query)
+client.tickets.link(7, conversation_id=42, from_={"type": "bot"})
+client.tickets.unlink(7, conversation_id=42, teammate_id=5)
+
+# Share a separate pre-linked ticket (actor optional; {} is sent when attrs are omitted)
+client.tickets.share(8)
+
+# Delete another ticket and return the deleted ticket (actor optional; omitted attrs send no body)
+client.tickets.delete(9)
 ```
 
-`ticket_types.list`, `ticket_types.find`, `ticket_states.list`, `tickets.list`, `tickets.search`, `tickets.find` and `tickets.messages` require the `read_tickets` OAuth scope or a workspace API key; the read-only guard permits their GET routes and `tickets.search`, and read-only keys may list private notes. When tickets are unavailable for the workspace every ticket route returns `404` (`NotFoundError`). `ticket_types` and `ticket_states` are single-page lists with no `pages` metadata, and `ticket_states.list` includes archived states. `archived=True` selects archived ticket types only; the default lists active types. `tickets.list` returns a `List` (or `AsyncList`); an empty result comes back as `{"tickets": {}}` and an empty list, `per_page` defaults to 50 and is capped at 150, `sort` or `order_by` accepts `updated_at` or `created_at`, and `order` accepts `asc` or `desc`. Cursor pages return `pages["starting_after"]` and `pages["next"]`; `next_page()` and `auto_paging_iter()` follow `pages["next"]`, preserving opaque cursor suffixes (including `.bound`) and filters. `tickets.search` is documented under [Ticket search](#ticket-search). Private notes, assignment and status are documented under [Ticket private activity](#ticket-private-activity).
+`ticket_types.list`, `ticket_types.find`, `ticket_states.list`, `tickets.list`, `tickets.search`, `tickets.find` and `tickets.messages` require the `read_tickets` OAuth scope or a workspace API key; the read-only guard permits their GET routes and `tickets.search`, and read-only keys may list private notes. When tickets are unavailable for the workspace every ticket route returns `404` (`NotFoundError`). `ticket_types` and `ticket_states` are single-page lists with no `pages` metadata, and `ticket_states.list` includes archived states. `archived=True` selects archived ticket types only; the default lists active types. `tickets.list` returns a `List` (or `AsyncList`); an empty result comes back as `{"tickets": {}}` and an empty list, `per_page` defaults to 50 and is capped at 150, `sort` or `order_by` accepts `updated_at` or `created_at`, and `order` accepts `asc` or `desc`. Cursor pages return `pages["starting_after"]` and `pages["next"]`; `next_page()` and `auto_paging_iter()` follow `pages["next"]`, preserving opaque cursor suffixes (including `.bound`) and filters. `tickets.search` is documented under [Ticket search](#ticket-search). Private notes, assignment and status are documented under [Ticket private activity](#ticket-private-activity). Linking, sharing and deletion are documented under [Ticket link, share and delete](#ticket-link-share-and-delete).
 
 ### Ticket search
 
@@ -864,6 +877,76 @@ async def main() -> None:
             await client.tickets.change_status(8, state="closed", teammate_id=5)
         except UnprocessableEntityError as error:
             print(error.status, error.code)  # 422 use_conversation
+
+
+asyncio.run(main())
+```
+
+### Ticket link, share and delete
+
+`tickets.link(ticket_id, attrs)` posts `POST /tickets/{ticket_id}/link`, `tickets.unlink(ticket_id, attrs)` sends `DELETE /tickets/{ticket_id}/link` with a JSON body (never the query string), `tickets.share(ticket_id, attrs=None)` posts `POST /tickets/{ticket_id}/share` and sends `{}` when attrs are omitted, and `tickets.delete(id, attrs=None)` sends `DELETE /tickets/{id}` with no body or `Content-Type` when attrs are omitted and a JSON body when actor attrs are given. All four unwrap the `ticket` envelope from HTTP `200`, including the deleted record returned by `tickets.delete`, require the `write_tickets` OAuth scope or a full workspace API key, and read-only keys raise `PermissionError` (`403`). They act on internal tickets only: a customer ticket raises `UnprocessableEntityError` (`422`, `use_conversation`). `tickets.link` and `tickets.unlink` require `conversation_id` in the JSON body, and the server's refusals surface as typed errors such as `422` `other_contact` on `tickets.link`, `422` `shared` on `tickets.unlink` and `422` `already_shared` on `tickets.share`; unavailable tickets return `NotFoundError` (`404`). Optional actor fields (`teammate_id`, `email`, or `from_` mapped to wire `from` with bot or teammate identity) are passed through unchanged on all four, and the SDK adds no business validation. Writes are never retried after an uncertain delivery, read timeout, reset or `5xx`, while `429` follows [Retries](#retries). Invalid `ticket_id` or `id` values and non-mapping attributes fail locally before any request.
+
+#### Sync ticket link, share and delete example
+
+```python
+import os
+
+from gist_api import Client, UnprocessableEntityError
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    linked = client.tickets.link(7, conversation_id=42, from_={"type": "bot"})
+    print(linked["linked_conversation_id"])  # 42
+
+    # conversation_id always travels in the DELETE JSON body, never the query string
+    unlinked = client.tickets.unlink(7, conversation_id=42, teammate_id=5)
+    print(unlinked["linked_conversation_id"])  # None
+
+    # Ticket 8 is a separate pre-linked ticket; share sends {} when attrs are omitted
+    shared = client.tickets.share(8)
+    print(shared["shared"])  # True
+
+    # Ticket 9 is distinct from the ticket shared above; omitted attrs send no body or Content-Type
+    deleted = client.tickets.delete(9)
+    print(deleted["id"])  # 9
+
+    try:
+        client.tickets.link(10, conversation_id=43)  # a conversation with a different contact
+    except UnprocessableEntityError as error:
+        print(error.status, error.code)  # 422 other_contact
+```
+
+#### Async ticket link, share and delete example
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient, UnprocessableEntityError
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        linked = await client.tickets.link(7, conversation_id=42, from_={"type": "bot"})
+        print(linked["linked_conversation_id"])  # 42
+
+        # conversation_id always travels in the DELETE JSON body, never the query string
+        unlinked = await client.tickets.unlink(7, conversation_id=42, teammate_id=5)
+        print(unlinked["linked_conversation_id"])  # None
+
+        # Ticket 8 is a separate pre-linked ticket; share sends {} when attrs are omitted
+        shared = await client.tickets.share(8)
+        print(shared["shared"])  # True
+
+        # Ticket 9 is distinct from the ticket shared above; omitted attrs send no body or Content-Type
+        deleted = await client.tickets.delete(9)
+        print(deleted["id"])  # 9
+
+        try:
+            await client.tickets.link(
+                10, conversation_id=43
+            )  # a conversation with a different contact
+        except UnprocessableEntityError as error:
+            print(error.status, error.code)  # 422 other_contact
 
 
 asyncio.run(main())
@@ -1144,7 +1227,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (152 operations and 486 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (156 operations and 494 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

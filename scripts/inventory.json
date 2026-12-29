@@ -151,7 +151,11 @@
     "tickets.messages",
     "tickets.add_note",
     "tickets.assign",
-    "tickets.change_status"
+    "tickets.change_status",
+    "tickets.link",
+    "tickets.unlink",
+    "tickets.share",
+    "tickets.delete"
   ],
   "cases": [
     "CORE-001",
@@ -639,6 +643,14 @@
     "RES-351",
     "RES-352",
     "RES-353",
-    "RES-354"
+    "RES-354",
+    "RES-355",
+    "RES-356",
+    "RES-357",
+    "RES-358",
+    "RES-359",
+    "RES-360",
+    "RES-361",
+    "RES-362"
   ]
 }
