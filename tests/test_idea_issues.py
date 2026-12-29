@@ -82,6 +82,12 @@ UPDATED_LIST = {
     "jira_destination": JIRA_DESTINATION,
     "extra": "kept",
 }
+ISSUE_EVENT = {
+    "delivery_id": "123e4567-e89b-12d3-a456-426614174000",
+    "timestamp": 1800000000,
+    "external_id": "ext-7",
+    "state_type": "completed",
+}
 
 
 @pytest.fixture
@@ -896,3 +902,785 @@ def test_idea_issues_retries_get_list_and_429_writes_without_replaying_ambiguous
     _expect_json(create_route.calls[3].request, {"identifier": "ENG-9"})
     assert len(pauses) == 2
     assert all(seconds > 0 for seconds in pauses)
+
+
+@pytest.mark.case("RES-381")
+@pytest.mark.operation("idea_issues.update")
+def test_idea_issues_update_patches_sync_false_with_confirm_and_returns_whole_list(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/ideas/42/issues/7"
+    payload = {"sync": False, "confirm": True}
+    route = respx_mock.patch(url).mock(return_value=httpx.Response(200, json=UPDATED_LIST))
+
+    result = run(idea_issues.update(42, 7, sync=False, confirm=True))
+
+    assert result == UPDATED_LIST
+    assert result["providers"] == [PROVIDER_SUMMARY]
+    assert result["github_destination"] == GITHUB_DESTINATION
+    assert result["jira_destination"] == JIRA_DESTINATION
+    assert result["extra"] == "kept"
+    assert isinstance(result, dict)
+    assert not hasattr(result, "next_page")
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "PATCH"
+    assert str(request.url) == url
+    assert "?" not in str(request.url)
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    body = json.loads(request.content)
+    assert body["sync"] is False
+    assert body["confirm"] is True
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-382")
+@pytest.mark.operation("idea_issues.update")
+def test_idea_issues_update_maps_read_only_and_missing_permission_refusals(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    readonly = make_client(access_token="sk-gist-read-only")
+    read_only_url = "https://api.getgist.com/ideas/42/issues/7"
+    denied_url = "https://api.getgist.com/ideas/43/issues/7"
+    payload = {"sync": True, "confirm": True}
+    read_only_error = {
+        "errors": [{"code": "action_forbidden", "message": "This API key is read only"}]
+    }
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    read_only_route = respx_mock.patch(read_only_url).mock(
+        return_value=httpx.Response(403, json=read_only_error)
+    )
+    denied_route = respx_mock.patch(denied_url).mock(
+        return_value=httpx.Response(403, json=forbidden)
+    )
+
+    with pytest.raises(PermissionError) as read_only_info:
+        run(readonly.idea_issues.update(42, 7, sync=True, confirm=True))
+    assert read_only_info.value.status == 403
+    assert read_only_info.value.code == "action_forbidden"
+    assert read_only_info.value.message == "This API key is read only"
+    with pytest.raises(PermissionError) as denied_info:
+        run(idea_issues.update(43, 7, sync=True, confirm=True))
+    assert denied_info.value.status == 403
+    assert denied_info.value.code == "action_forbidden"
+    assert denied_info.value.message == "Feedback access denied"
+    for route, url, token in (
+        (read_only_route, read_only_url, "sk-gist-read-only"),
+        (denied_route, denied_url, "tok"),
+    ):
+        assert len(route.calls) == 1
+        request = route.calls[0].request
+        assert request.method == "PATCH"
+        assert str(request.url) == url
+        assert "?" not in str(request.url)
+        assert request.headers["authorization"] == f"Bearer {token}"
+        _expect_json(request, payload)
+    assert len(respx_mock.calls) == 2
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-383")
+@pytest.mark.operation("idea_issues.refresh")
+def test_idea_issues_refresh_posts_no_attributes_and_returns_whole_updated_list(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/ideas/42/issues/7/refresh"
+    route = respx_mock.post(url).mock(return_value=httpx.Response(200, json=UPDATED_LIST))
+
+    result = run(idea_issues.refresh(42, 7))
+
+    assert result == UPDATED_LIST
+    assert result["providers"] == [PROVIDER_SUMMARY]
+    assert result["github_destination"] == GITHUB_DESTINATION
+    assert result["jira_destination"] == JIRA_DESTINATION
+    assert result["extra"] == "kept"
+    assert isinstance(result, dict)
+    assert not hasattr(result, "next_page")
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert "?" not in str(request.url)
+    assert request.headers["authorization"] == "Bearer tok"
+    assert request.content == b""
+    assert "content-type" not in request.headers
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-384")
+@pytest.mark.operation("idea_issues.refresh")
+def test_idea_issues_refresh_makes_one_post_and_surfaces_provider_503_without_retry(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    pauses: list[float] = []
+    retrying = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    url = "https://api.getgist.com/ideas/42/issues/8/refresh"
+    unavailable = {
+        "errors": [
+            {
+                "code": "service_unavailable",
+                "message": "The issue provider is temporarily unavailable",
+            }
+        ]
+    }
+    route = respx_mock.post(url).mock(return_value=httpx.Response(503, json=unavailable))
+
+    with pytest.raises(ServerError) as provider_info:
+        run(retrying.idea_issues.refresh(42, 8))
+    assert provider_info.value.status == 503
+    assert provider_info.value.code == "service_unavailable"
+    assert provider_info.value.message == "The issue provider is temporarily unavailable"
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert request.content == b""
+    assert "content-type" not in request.headers
+    assert "?" not in str(request.url)
+    assert len(respx_mock.calls) == 1
+    assert pauses == []
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-385")
+@pytest.mark.operation("idea_issues.status_event")
+def test_idea_issues_status_event_posts_caller_event_and_returns_whole_accepted_body(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    provider = make_client(access_token="oauth-provider-27")
+    url = "https://api.getgist.com/ideas/42/issues/7/status"
+    payload = dict(ISSUE_EVENT)
+    body = {"accepted": True, "detail": "kept"}
+    route = respx_mock.post(url).mock(return_value=httpx.Response(200, json=body))
+
+    result = run(
+        provider.idea_issues.status_event(
+            42,
+            7,
+            delivery_id=ISSUE_EVENT["delivery_id"],
+            timestamp=ISSUE_EVENT["timestamp"],
+            external_id=ISSUE_EVENT["external_id"],
+            state_type=ISSUE_EVENT["state_type"],
+        )
+    )
+
+    assert result == body
+    assert result["accepted"] is True
+    assert result["detail"] == "kept"
+    assert isinstance(result, dict)
+    assert not hasattr(result, "next_page")
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert "?" not in str(request.url)
+    assert request.headers["authorization"] == "Bearer oauth-provider-27"
+    _expect_json(request, payload)
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-386")
+@pytest.mark.operation("idea_issues.status_event")
+def test_idea_issues_status_event_preserves_fixed_delivery_and_separates_grants(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    provider = make_client(access_token="oauth-provider-27")
+    other = make_client(access_token="oauth-other-app")
+    accepted_url = "https://api.getgist.com/ideas/42/issues/7/status"
+    workspace_url = "https://api.getgist.com/ideas/43/issues/7/status"
+    other_url = "https://api.getgist.com/ideas/44/issues/7/status"
+    attrs = dict(ISSUE_EVENT)
+    snapshot = copy.deepcopy(attrs)
+    payload = dict(ISSUE_EVENT)
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    accepted_route = respx_mock.post(accepted_url).mock(
+        return_value=httpx.Response(200, json={"accepted": True})
+    )
+    workspace_route = respx_mock.post(workspace_url).mock(
+        return_value=httpx.Response(403, json=forbidden)
+    )
+    other_route = respx_mock.post(other_url).mock(return_value=httpx.Response(403, json=forbidden))
+
+    assert run(provider.idea_issues.status_event(42, 7, attrs)) == {"accepted": True}
+    assert run(provider.idea_issues.status_event(42, 7, attrs)) == {"accepted": True}
+    with pytest.raises(PermissionError) as workspace_info:
+        run(idea_issues.status_event(43, 7, attrs))
+    assert workspace_info.value.status == 403
+    assert workspace_info.value.code == "action_forbidden"
+    assert workspace_info.value.message == "Feedback access denied"
+    with pytest.raises(PermissionError) as other_info:
+        run(other.idea_issues.status_event(44, 7, attrs))
+    assert other_info.value.status == 403
+    assert other_info.value.code == "action_forbidden"
+    assert other_info.value.message == "Feedback access denied"
+    assert attrs == snapshot
+    assert len(accepted_route.calls) == 2
+    for call in accepted_route.calls:
+        request = call.request
+        assert request.method == "POST"
+        assert str(request.url) == accepted_url
+        assert "?" not in str(request.url)
+        assert request.headers["authorization"] == "Bearer oauth-provider-27"
+        _expect_json(request, payload)
+    for route, url, token in (
+        (workspace_route, workspace_url, "tok"),
+        (other_route, other_url, "oauth-other-app"),
+    ):
+        assert len(route.calls) == 1
+        request = route.calls[0].request
+        assert request.method == "POST"
+        assert str(request.url) == url
+        assert "?" not in str(request.url)
+        assert request.headers["authorization"] == f"Bearer {token}"
+        _expect_json(request, payload)
+    assert len(respx_mock.calls) == 4
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-387")
+@pytest.mark.operation("idea_issues.unlink")
+def test_idea_issues_unlink_sends_confirm_in_delete_json_body_and_returns_whole_list(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/ideas/42/issues/7"
+    payload = {"confirm": True}
+    route = respx_mock.delete(url).mock(return_value=httpx.Response(200, json=UPDATED_LIST))
+
+    result = run(idea_issues.unlink(42, 7, confirm=True))
+
+    assert result == UPDATED_LIST
+    assert result["providers"] == [PROVIDER_SUMMARY]
+    assert result["github_destination"] == GITHUB_DESTINATION
+    assert result["jira_destination"] == JIRA_DESTINATION
+    assert result["extra"] == "kept"
+    assert isinstance(result, dict)
+    assert not hasattr(result, "next_page")
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "DELETE"
+    assert str(request.url) == url
+    assert "?" not in str(request.url)
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-388")
+@pytest.mark.operation("idea_issues.unlink")
+def test_idea_issues_unlink_keeps_confirmation_in_delete_body_and_surfaces_validation(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/ideas/42/issues/8"
+    omitted_url = "https://api.getgist.com/ideas/42/issues/9"
+    attrs = {"confirm": False}
+    snapshot = copy.deepcopy(attrs)
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    route = respx_mock.delete(url).mock(return_value=httpx.Response(422, json=invalid))
+    omitted_route = respx_mock.delete(omitted_url).mock(
+        return_value=httpx.Response(422, json=invalid)
+    )
+
+    with pytest.raises(UnprocessableEntityError) as invalid_info:
+        run(idea_issues.unlink(42, 8, attrs))
+    assert invalid_info.value.status == 422
+    assert invalid_info.value.code == "invalid_record"
+    assert invalid_info.value.message == "Invalid Feedback parameters"
+    with pytest.raises(UnprocessableEntityError) as omitted_info:
+        run(idea_issues.unlink(42, 9))
+    assert omitted_info.value.status == 422
+    assert omitted_info.value.code == "invalid_record"
+    assert omitted_info.value.message == "Invalid Feedback parameters"
+    assert attrs == snapshot
+    for route_item, expected, expected_url in (
+        (route, {"confirm": False}, url),
+        (omitted_route, {}, omitted_url),
+    ):
+        assert len(route_item.calls) == 1
+        request = route_item.calls[0].request
+        assert request.method == "DELETE"
+        assert str(request.url) == expected_url
+        assert "?" not in str(request.url)
+        assert request.headers["authorization"] == "Bearer tok"
+        _expect_json(request, expected)
+    assert len(respx_mock.calls) == 2
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.operation("idea_issues.update")
+@pytest.mark.operation("idea_issues.refresh")
+@pytest.mark.operation("idea_issues.status_event")
+@pytest.mark.operation("idea_issues.unlink")
+def test_idea_issues_mutations_reject_invalid_ids_and_non_mapping_attrs_before_io(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    event = dict(ISSUE_EVENT)
+
+    def idea_calls(value: Any) -> tuple[Callable[[], Any], ...]:
+        return (
+            lambda: idea_issues.update(value, 7, sync=False, confirm=True),
+            lambda: idea_issues.refresh(value, 7),
+            lambda: idea_issues.status_event(value, 7, event),
+            lambda: idea_issues.unlink(value, 7, confirm=True),
+        )
+
+    def issue_calls(value: Any) -> tuple[Callable[[], Any], ...]:
+        return (
+            lambda: idea_issues.update(42, value, sync=False, confirm=True),
+            lambda: idea_issues.refresh(42, value),
+            lambda: idea_issues.status_event(42, value, event),
+            lambda: idea_issues.unlink(42, value, confirm=True),
+        )
+
+    for value in (None, "", "   "):
+        for call in idea_calls(value):
+            with pytest.raises(ValueError, match="^idea_id is required$"):
+                run(call())
+        for call in issue_calls(value):
+            with pytest.raises(ValueError, match="^issue_id is required$"):
+                run(call())
+    for value in (".", ".."):
+        for call in idea_calls(value):
+            with pytest.raises(ValueError, match="^idea_id is invalid$"):
+                run(call())
+        for call in issue_calls(value):
+            with pytest.raises(ValueError, match="^issue_id is invalid$"):
+                run(call())
+    for value in (True, 1.5, []):
+        for call in idea_calls(value):
+            with pytest.raises(TypeError, match="^idea_id must be a string or integer$"):
+                run(call())
+        for call in issue_calls(value):
+            with pytest.raises(TypeError, match="^issue_id must be a string or integer$"):
+                run(call())
+    with pytest.raises(ValueError, match="^idea_id is invalid$"):
+        run(idea_issues.update(".", ".", sync=False, confirm=True))
+    for bad in ("bad", ["bad"], 42):
+        with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+            run(idea_issues.update(42, 7, bad))
+        with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+            run(idea_issues.status_event(42, 7, bad))
+        with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+            run(idea_issues.unlink(42, 7, bad))
+    with pytest.raises(TypeError):
+        run(idea_issues.refresh(42, 7, {"confirm": True}))
+    with pytest.raises(TypeError):
+        run(idea_issues.refresh(42, 7, confirm=True))
+    assert len(respx_mock.calls) == 0
+
+
+@pytest.mark.operation("idea_issues.update")
+@pytest.mark.operation("idea_issues.refresh")
+@pytest.mark.operation("idea_issues.status_event")
+@pytest.mark.operation("idea_issues.unlink")
+def test_idea_issues_mutations_percent_encode_both_path_ids_once(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    idea = "proj/42 +@"
+    issue = "7.8/x"
+    idea_segment = "proj%2F42%20%2B%40"
+    issue_segment = "7%2E8%2Fx"
+    raw_base = f"/ideas/{idea_segment}/issues/{issue_segment}"
+    base = f"https://api.getgist.com{raw_base}"
+    update_body = {"sync": False, "confirm": True}
+    event_body = dict(ISSUE_EVENT)
+    unlink_body = {"confirm": True}
+    update_route = respx_mock.patch(base).mock(
+        return_value=httpx.Response(200, json={"issues": []})
+    )
+    refresh_route = respx_mock.post(f"{base}/refresh").mock(
+        return_value=httpx.Response(200, json={"issues": []})
+    )
+    event_route = respx_mock.post(f"{base}/status").mock(
+        return_value=httpx.Response(200, json={"accepted": True})
+    )
+    unlink_route = respx_mock.delete(base).mock(
+        return_value=httpx.Response(200, json={"issues": []})
+    )
+
+    assert run(idea_issues.update(idea, issue, sync=False, confirm=True)) == {"issues": []}
+    assert run(idea_issues.refresh(idea, issue)) == {"issues": []}
+    assert run(idea_issues.status_event(idea, issue, event_body)) == {"accepted": True}
+    assert run(idea_issues.unlink(idea, issue, confirm=True)) == {"issues": []}
+    for route, method, raw_path, expected_body in (
+        (update_route, "PATCH", raw_base, update_body),
+        (refresh_route, "POST", f"{raw_base}/refresh", None),
+        (event_route, "POST", f"{raw_base}/status", event_body),
+        (unlink_route, "DELETE", raw_base, unlink_body),
+    ):
+        assert len(route.calls) == 1
+        request = route.calls[0].request
+        assert request.method == method
+        assert request.url.raw_path == raw_path.encode()
+        if expected_body is None:
+            assert request.content == b""
+            assert "content-type" not in request.headers
+        else:
+            _expect_json(request, expected_body)
+    assert len(respx_mock.calls) == 4
+
+
+@pytest.mark.operation("idea_issues.update")
+@pytest.mark.operation("idea_issues.status_event")
+@pytest.mark.operation("idea_issues.unlink")
+def test_idea_issues_mutations_merge_attrs_with_keywords_winning_and_inputs_unchanged(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    update_attrs = {"sync": True, "confirm": False}
+    update_snapshot = copy.deepcopy(update_attrs)
+    event_attrs = {
+        "delivery_id": "old-id",
+        "timestamp": 1,
+        "external_id": "ext-7",
+        "state_type": "completed",
+    }
+    event_snapshot = copy.deepcopy(event_attrs)
+    unlink_attrs = {"confirm": False}
+    unlink_snapshot = copy.deepcopy(unlink_attrs)
+    update_url = "https://api.getgist.com/ideas/42/issues/7"
+    event_url = "https://api.getgist.com/ideas/42/issues/7/status"
+    unlink_url = "https://api.getgist.com/ideas/42/issues/8"
+    update_body = {"sync": False, "confirm": True}
+    event_body = dict(ISSUE_EVENT)
+    unlink_body = {"confirm": True}
+    update_route = respx_mock.patch(update_url).mock(
+        return_value=httpx.Response(200, json={"issues": []})
+    )
+    event_route = respx_mock.post(event_url).mock(
+        return_value=httpx.Response(200, json={"accepted": True})
+    )
+    unlink_route = respx_mock.delete(unlink_url).mock(
+        return_value=httpx.Response(200, json={"issues": []})
+    )
+
+    assert run(idea_issues.update(42, 7, update_attrs, sync=False, confirm=True)) == {"issues": []}
+    assert run(
+        idea_issues.status_event(
+            42,
+            7,
+            event_attrs,
+            delivery_id=ISSUE_EVENT["delivery_id"],
+            timestamp=ISSUE_EVENT["timestamp"],
+        )
+    ) == {"accepted": True}
+    assert run(idea_issues.unlink(42, 8, unlink_attrs, confirm=True)) == {"issues": []}
+    assert update_attrs == update_snapshot
+    assert event_attrs == event_snapshot
+    assert unlink_attrs == unlink_snapshot
+    _expect_json(update_route.calls[0].request, update_body)
+    _expect_json(event_route.calls[0].request, event_body)
+    _expect_json(unlink_route.calls[0].request, unlink_body)
+    assert len(respx_mock.calls) == 3
+
+
+@pytest.mark.operation("idea_issues.update")
+@pytest.mark.operation("idea_issues.refresh")
+@pytest.mark.operation("idea_issues.status_event")
+@pytest.mark.operation("idea_issues.unlink")
+def test_idea_issues_mutations_map_permission_validation_conflict_and_http_200_errors(
+    run: Callable[[Any], Any],
+    idea_issues: Any,
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    readonly = make_client(access_token="sk-gist-read-only")
+    provider = make_client(access_token="oauth-provider-27")
+    oauth_write = make_client(access_token="oauth-write-ideas")
+    retrying = make_client(access_token="tok", max_retries=2)
+    readonly_error = {
+        "errors": [{"code": "action_forbidden", "message": "This API key is read only"}]
+    }
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    conflict = {
+        "errors": [
+            {
+                "code": "not_valid",
+                "field": "issue",
+                "value": None,
+                "message": "Check the linked issues and request ID",
+            }
+        ]
+    }
+    not_found = {
+        "errors": [
+            {
+                "code": "not_found",
+                "field": None,
+                "value": None,
+                "message": "Couldn't find IdeaIssue",
+            }
+        ]
+    }
+    shared_errors = {"errors": ["Something went wrong. Please try again later."]}
+    invalid_update_attrs = {"sync": "no", "confirm": False}
+    invalid_update_snapshot = copy.deepcopy(invalid_update_attrs)
+    invalid_event_attrs = {
+        "delivery_id": "not-a-uuid",
+        "timestamp": "now",
+        "external_id": "ext-7",
+        "state_type": "completed",
+    }
+    invalid_event_snapshot = copy.deepcopy(invalid_event_attrs)
+    valid_event = dict(ISSUE_EVENT)
+    refresh_url = "https://api.getgist.com/ideas/42/issues/7/refresh"
+    unlink_url = "https://api.getgist.com/ideas/42/issues/7"
+    oauth_refresh_url = "https://api.getgist.com/ideas/43/issues/7/refresh"
+    update_url = "https://api.getgist.com/ideas/44/issues/7"
+    invalid_event_url = "https://api.getgist.com/ideas/45/issues/7/status"
+    conflict_url = "https://api.getgist.com/ideas/46/issues/7/refresh"
+    missing_url = "https://api.getgist.com/ideas/47/issues/7/refresh"
+    update_error_200_url = "https://api.getgist.com/ideas/48/issues/7"
+    event_error_200_url = "https://api.getgist.com/ideas/49/issues/7/status"
+    refresh_route = respx_mock.post(refresh_url).mock(
+        return_value=httpx.Response(403, json=readonly_error)
+    )
+    unlink_route = respx_mock.delete(unlink_url).mock(
+        return_value=httpx.Response(403, json=readonly_error)
+    )
+    oauth_route = respx_mock.post(oauth_refresh_url).mock(
+        return_value=httpx.Response(403, json=forbidden)
+    )
+    update_route = respx_mock.patch(update_url).mock(return_value=httpx.Response(422, json=invalid))
+    invalid_event_route = respx_mock.post(invalid_event_url).mock(
+        return_value=httpx.Response(422, json=invalid)
+    )
+    conflict_route = respx_mock.post(conflict_url).mock(
+        return_value=httpx.Response(409, json=conflict)
+    )
+    missing_route = respx_mock.post(missing_url).mock(
+        return_value=httpx.Response(404, json=not_found)
+    )
+    update_200_route = respx_mock.patch(update_error_200_url).mock(
+        return_value=httpx.Response(200, json=shared_errors)
+    )
+    event_200_route = respx_mock.post(event_error_200_url).mock(
+        return_value=httpx.Response(200, json=shared_errors)
+    )
+
+    with pytest.raises(PermissionError) as refresh_info:
+        run(readonly.idea_issues.refresh(42, 7))
+    assert refresh_info.value.status == 403
+    assert refresh_info.value.code == "action_forbidden"
+    assert refresh_info.value.message == "This API key is read only"
+    with pytest.raises(PermissionError) as unlink_info:
+        run(readonly.idea_issues.unlink(42, 7, confirm=True))
+    assert unlink_info.value.status == 403
+    assert unlink_info.value.code == "action_forbidden"
+    assert unlink_info.value.message == "This API key is read only"
+    with pytest.raises(PermissionError) as oauth_info:
+        run(oauth_write.idea_issues.refresh(43, 7))
+    assert oauth_info.value.status == 403
+    assert oauth_info.value.code == "action_forbidden"
+    assert oauth_info.value.message == "Feedback access denied"
+    with pytest.raises(UnprocessableEntityError) as update_info:
+        run(idea_issues.update(44, 7, invalid_update_attrs))
+    assert update_info.value.status == 422
+    assert update_info.value.code == "invalid_record"
+    assert update_info.value.message == "Invalid Feedback parameters"
+    assert invalid_update_attrs == invalid_update_snapshot
+    with pytest.raises(UnprocessableEntityError) as invalid_event_info:
+        run(provider.idea_issues.status_event(45, 7, invalid_event_attrs))
+    assert invalid_event_info.value.status == 422
+    assert invalid_event_info.value.code == "invalid_record"
+    assert invalid_event_info.value.message == "Invalid Feedback parameters"
+    assert invalid_event_attrs == invalid_event_snapshot
+    with pytest.raises(ApiError) as conflict_info:
+        run(retrying.idea_issues.refresh(46, 7))
+    assert type(conflict_info.value) is ApiError
+    assert conflict_info.value.status == 409
+    assert conflict_info.value.code == "not_valid"
+    assert conflict_info.value.message == "Check the linked issues and request ID"
+    with pytest.raises(NotFoundError) as missing_info:
+        run(idea_issues.refresh(47, 7))
+    assert missing_info.value.status == 404
+    assert missing_info.value.code == "not_found"
+    assert missing_info.value.message == "Couldn't find IdeaIssue"
+    with pytest.raises(UnprocessableEntityError) as update_200_info:
+        run(idea_issues.update(48, 7, sync=False, confirm=True))
+    assert update_200_info.value.status == 200
+    assert update_200_info.value.message == "Something went wrong. Please try again later."
+    with pytest.raises(UnprocessableEntityError) as event_200_info:
+        run(provider.idea_issues.status_event(49, 7, valid_event))
+    assert event_200_info.value.status == 200
+    assert event_200_info.value.message == "Something went wrong. Please try again later."
+    for route, method, url, token in (
+        (refresh_route, "POST", refresh_url, "sk-gist-read-only"),
+        (unlink_route, "DELETE", unlink_url, "sk-gist-read-only"),
+        (oauth_route, "POST", oauth_refresh_url, "oauth-write-ideas"),
+        (update_route, "PATCH", update_url, "tok"),
+        (invalid_event_route, "POST", invalid_event_url, "oauth-provider-27"),
+        (conflict_route, "POST", conflict_url, "tok"),
+        (missing_route, "POST", missing_url, "tok"),
+        (update_200_route, "PATCH", update_error_200_url, "tok"),
+        (event_200_route, "POST", event_error_200_url, "oauth-provider-27"),
+    ):
+        assert len(route.calls) == 1
+        request = route.calls[0].request
+        assert request.method == method
+        assert str(request.url) == url
+        assert "?" not in str(request.url)
+        assert request.headers["authorization"] == f"Bearer {token}"
+    for route in (refresh_route, oauth_route, conflict_route, missing_route):
+        request = route.calls[0].request
+        assert request.content == b""
+        assert "content-type" not in request.headers
+    _expect_json(unlink_route.calls[0].request, {"confirm": True})
+    _expect_json(update_route.calls[0].request, invalid_update_snapshot)
+    _expect_json(invalid_event_route.calls[0].request, invalid_event_snapshot)
+    _expect_json(update_200_route.calls[0].request, {"sync": False, "confirm": True})
+    _expect_json(event_200_route.calls[0].request, valid_event)
+    assert len(respx_mock.calls) == 9
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.operation("idea_issues.update")
+@pytest.mark.operation("idea_issues.refresh")
+@pytest.mark.operation("idea_issues.status_event")
+@pytest.mark.operation("idea_issues.unlink")
+def test_idea_issues_mutations_retry_429_writes_without_replaying_uncertain_writes(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    pauses: list[float] = []
+    pause = _pause_callback(mode, pauses)
+    retrying = make_client(
+        access_token="tok", max_retries=2, pause=pause, uniform=lambda _low, _high: 0.0
+    )
+    provider_retrying = make_client(
+        access_token="oauth-provider-27",
+        max_retries=2,
+        pause=pause,
+        uniform=lambda _low, _high: 0.0,
+    )
+    update_url = "https://api.getgist.com/ideas/42/issues/7"
+    refresh_url = "https://api.getgist.com/ideas/42/issues/7/refresh"
+    event_url = "https://api.getgist.com/ideas/42/issues/7/status"
+    unlink_url = "https://api.getgist.com/ideas/42/issues/8"
+    update_body = {"sync": False, "confirm": True}
+    event_attrs = dict(ISSUE_EVENT)
+    event_body = dict(ISSUE_EVENT)
+    unlink_body = {"confirm": True}
+    rate_limit = {"message": "Too many requests"}
+    unavailable = {"status": "error", "errors": "Unavailable"}
+    update_route = respx_mock.patch(update_url).mock(
+        side_effect=[
+            httpx.Response(429, json=rate_limit),
+            httpx.Response(200, json=UPDATED_LIST),
+        ]
+    )
+    refresh_route = respx_mock.post(refresh_url).mock(
+        side_effect=[
+            httpx.Response(429, json=rate_limit),
+            httpx.Response(200, json=UPDATED_LIST),
+        ]
+    )
+    event_route = respx_mock.post(event_url).mock(
+        side_effect=[
+            httpx.Response(429, json=rate_limit),
+            httpx.Response(200, json={"accepted": True}),
+        ]
+    )
+    unlink_route = respx_mock.delete(unlink_url).mock(
+        side_effect=[
+            httpx.Response(429, json=rate_limit),
+            httpx.Response(200, json=UPDATED_LIST),
+        ]
+    )
+    failed_update_url = "https://api.getgist.com/ideas/42/issues/9"
+    failed_update_body = {"sync": True, "confirm": True}
+    failed_update_route = respx_mock.patch(failed_update_url).mock(
+        return_value=httpx.Response(503, json=unavailable)
+    )
+    timeout_refresh_url = "https://api.getgist.com/ideas/42/issues/9/refresh"
+    timeout_refresh = httpx.ReadTimeout("timed out")
+    timeout_refresh_route = respx_mock.post(timeout_refresh_url).mock(side_effect=[timeout_refresh])
+    failed_event_url = "https://api.getgist.com/ideas/42/issues/9/status"
+    failed_event_body = {**event_body, "external_id": "ext-9"}
+    failed_event_route = respx_mock.post(failed_event_url).mock(
+        return_value=httpx.Response(503, json=unavailable)
+    )
+    timeout_unlink_url = "https://api.getgist.com/ideas/42/issues/10"
+    timeout_unlink = httpx.ReadTimeout("timed out")
+    timeout_unlink_route = respx_mock.delete(timeout_unlink_url).mock(side_effect=[timeout_unlink])
+
+    assert run(retrying.idea_issues.update(42, 7, sync=False, confirm=True)) == UPDATED_LIST
+    assert run(retrying.idea_issues.refresh(42, 7)) == UPDATED_LIST
+    assert run(provider_retrying.idea_issues.status_event(42, 7, event_attrs)) == {"accepted": True}
+    assert run(retrying.idea_issues.unlink(42, 8, confirm=True)) == UPDATED_LIST
+    assert event_attrs == ISSUE_EVENT
+    with pytest.raises(ServerError) as failed_update_info:
+        run(retrying.idea_issues.update(42, 9, sync=True, confirm=True))
+    assert failed_update_info.value.status == 503
+    assert failed_update_info.value.message == "Unavailable"
+    with pytest.raises(ConnectionError) as timeout_refresh_info:
+        run(retrying.idea_issues.refresh(42, 9))
+    assert timeout_refresh_info.value.cause is timeout_refresh
+    with pytest.raises(ServerError) as failed_event_info:
+        run(provider_retrying.idea_issues.status_event(42, 9, event_attrs, external_id="ext-9"))
+    assert failed_event_info.value.status == 503
+    assert failed_event_info.value.message == "Unavailable"
+    with pytest.raises(ConnectionError) as timeout_unlink_info:
+        run(retrying.idea_issues.unlink(42, 10, confirm=True))
+    assert timeout_unlink_info.value.cause is timeout_unlink
+    assert len(update_route.calls) == 2
+    for call in update_route.calls:
+        _expect_json(call.request, update_body)
+    assert len(refresh_route.calls) == 2
+    for call in refresh_route.calls:
+        assert call.request.content == b""
+        assert "content-type" not in call.request.headers
+    assert len(event_route.calls) == 2
+    for call in event_route.calls:
+        _expect_json(call.request, event_body)
+    assert len(unlink_route.calls) == 2
+    for call in unlink_route.calls:
+        _expect_json(call.request, unlink_body)
+    assert len(failed_update_route.calls) == 1
+    _expect_json(failed_update_route.calls[0].request, failed_update_body)
+    assert len(timeout_refresh_route.calls) == 1
+    assert timeout_refresh_route.calls[0].request.content == b""
+    assert "content-type" not in timeout_refresh_route.calls[0].request.headers
+    assert len(failed_event_route.calls) == 1
+    _expect_json(failed_event_route.calls[0].request, failed_event_body)
+    assert len(timeout_unlink_route.calls) == 1
+    _expect_json(timeout_unlink_route.calls[0].request, unlink_body)
+    assert len(pauses) == 4
+    assert all(seconds > 0 for seconds in pauses)
+    assert len(respx_mock.calls) == 12
+    assert all(call.request.method != "GET" for call in respx_mock.calls)

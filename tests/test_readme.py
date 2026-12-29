@@ -16,6 +16,7 @@ from gist_api import ApiError
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 TOKEN = "readme-test-token"
+PROVIDER_TOKEN = "readme-provider-token"
 IDEA_PREVIEW = {
     "topic_id": 42,
     "idea": "open",
@@ -264,6 +265,11 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "idea_issues.list",
         "idea_issues.search",
         "idea_issues.create",
+        "idea_issues.update",
+        "idea_issues.refresh",
+        "idea_issues.status_event",
+        "idea_issues.unlink",
+        "GIST_PROVIDER_OAUTH_TOKEN",
         "provider_revision",
         "jira_revision",
         "github_revision",
@@ -288,7 +294,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "skip_notifications=False",
         "archived=True",
         "update_both=False",
-        "165 operations and 512 contract cases",
+        "169 operations and 520 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -939,6 +945,8 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
     heading: str,
 ) -> None:
     monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    monkeypatch.setenv("GIST_PROVIDER_OAUTH_TOKEN", PROVIDER_TOKEN)
+    monkeypatch.setattr("time.time", lambda: 1800000000)
     block = extract_example(readme_text(), heading)
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
         list_route = mock.get("https://api.getgist.com/ideas/42/issues").mock(
@@ -950,6 +958,18 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
         create_route = mock.post("https://api.getgist.com/ideas/42/issues").mock(
             side_effect=[httpx.Response(200, json=IDEA_ISSUES_LIST) for _ in range(8)]
             + [httpx.Response(409, json=IDEA_ISSUES_CONFLICT)]
+        )
+        update_route = mock.patch("https://api.getgist.com/ideas/42/issues/7").mock(
+            return_value=httpx.Response(200, json=IDEA_ISSUES_LIST)
+        )
+        refresh_route = mock.post("https://api.getgist.com/ideas/42/issues/7/refresh").mock(
+            return_value=httpx.Response(200, json=IDEA_ISSUES_LIST)
+        )
+        unlink_route = mock.delete("https://api.getgist.com/ideas/42/issues/7").mock(
+            return_value=httpx.Response(200, json=IDEA_ISSUES_LIST)
+        )
+        status_route = mock.post("https://api.getgist.com/ideas/42/issues/7/status").mock(
+            return_value=httpx.Response(200, json={"accepted": True, "detail": "kept"})
         )
         output = run_example(block)
 
@@ -963,9 +983,14 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
         "jira: jira-r1",
         "matches: ['ext-7']",
         "linked: ENG-7",
+        "updated providers: ['app-27']",
+        "refreshed: ['ENG-7', 'ENG-7', 'acme/widgets#8', 'ENG-7']",
+        "remaining: ['ENG-7', 'ENG-7', 'acme/widgets#8', 'ENG-7']",
+        "accepted: True",
         "conflict: not_valid",
     ]
     assert TOKEN not in output
+    assert PROVIDER_TOKEN not in output
     assert list_route.call_count == 1
     list_request = list_route.calls[0].request
     assert list_request.method == "GET"
@@ -1046,6 +1071,44 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
         assert request.headers["content-type"] == "application/json"
         assert json.loads(request.content) == payload
         assert "?" not in str(request.url)
+    assert update_route.call_count == 2
+    for call, payload in zip(
+        update_route.calls,
+        [{"sync": False, "confirm": True}, {"sync": True, "confirm": True}],
+        strict=True,
+    ):
+        request = call.request
+        assert request.method == "PATCH"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert request.headers["content-type"] == "application/json"
+        assert json.loads(request.content) == payload
+        assert "?" not in str(request.url)
+    assert refresh_route.call_count == 1
+    refresh_request = refresh_route.calls[0].request
+    assert refresh_request.method == "POST"
+    assert refresh_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert refresh_request.content == b""
+    assert "content-type" not in refresh_request.headers
+    assert "?" not in str(refresh_request.url)
+    assert unlink_route.call_count == 1
+    unlink_request = unlink_route.calls[0].request
+    assert unlink_request.method == "DELETE"
+    assert unlink_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert unlink_request.headers["content-type"] == "application/json"
+    assert json.loads(unlink_request.content) == {"confirm": True}
+    assert "?" not in str(unlink_request.url)
+    assert status_route.call_count == 1
+    status_request = status_route.calls[0].request
+    assert status_request.method == "POST"
+    assert status_request.headers["authorization"] == f"Bearer {PROVIDER_TOKEN}"
+    assert status_request.headers["content-type"] == "application/json"
+    assert json.loads(status_request.content) == {
+        "delivery_id": "123e4567-e89b-12d3-a456-426614174000",
+        "timestamp": 1800000000,
+        "external_id": "ext-7",
+        "state_type": "completed",
+    }
+    assert "?" not in str(status_request.url)
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

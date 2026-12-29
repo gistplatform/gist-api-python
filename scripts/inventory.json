@@ -164,7 +164,11 @@
     "ideas.change_status",
     "idea_issues.list",
     "idea_issues.search",
-    "idea_issues.create"
+    "idea_issues.create",
+    "idea_issues.update",
+    "idea_issues.refresh",
+    "idea_issues.status_event",
+    "idea_issues.unlink"
   ],
   "cases": [
     "CORE-001",
@@ -678,6 +682,14 @@
     "RES-377",
     "RES-378",
     "RES-379",
-    "RES-380"
+    "RES-380",
+    "RES-381",
+    "RES-382",
+    "RES-383",
+    "RES-384",
+    "RES-385",
+    "RES-386",
+    "RES-387",
+    "RES-388"
   ]
 }

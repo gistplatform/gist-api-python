@@ -81,7 +81,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `teams`, `teammates` | Yes |
 | `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment, status, link/unlink, share and delete; customer `tickets.create` also needs `write_conversations`) |
 | `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
-| `idea_issues` | Yes, with `read_ideas` for `list`/`search` and `write_ideas` for `create`; read-only keys may list and search |
+| `idea_issues` | Yes, with `read_ideas` for `list`/`search`, `write_ideas` for `create`/`refresh`/`unlink`, `publish_feedback` for `update` and controlling sync links; `status_event` requires a token issued to the linked provider application's Gist OAuth grant. Read-only keys may list and search |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -1074,7 +1074,9 @@ asyncio.run(main())
 
 ## Idea issues
 
-`idea_issues.list(idea_id)` sends `GET /ideas/{idea_id}/issues`, `idea_issues.search(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues/search`, and `idea_issues.create(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues`. All three return the complete decoded response as a plain dictionary (not a `List` and not an unwrapped envelope), validate the `issues` marker (a 200 body with `errors` but no `issues` raises `UnprocessableEntityError`), and preserve `providers`, `github_destination`, `jira_destination` and unknown top-level keys alongside `issues`. There is no paging or `next_page`. `idea_issues.search` requires `provider` and `query`, is a read-only POST allowlisted for read-only keys and never paginates. `idea_issues.create` is one POST used either to link an existing issue or to create a new one: link with `identifier`, and for Jira or external providers also pass explicit `confirm=True` and the current revision (`jira_revision` or `provider_revision`); create with `title`, the caller's own `request_id` and explicit `confirm=True` plus provider-specific destination or repository fields. `provider` defaults to Linear when omitted; Linear creation accepts `destination` and `projects_developer_app_id`, GitHub creation uses the strings from the returned `github_destination` (`repository`, `repository_id`, `visibility`), Jira creation takes `jira_revision` and a flat `fields` map of scalar strings or numbers (and requires `create_enabled`), and external providers take `provider_revision`. Only pass caller-approved `confirm=True`, `request_id`, revisions and destinations: the SDK never invents approval, request IDs, confirmations or destinations. `idea_issues.list` and `idea_issues.search` require OAuth scope `read_ideas` or a workspace API key (read-only keys may list and search); `idea_issues.create` requires `write_ideas` or a full workspace API key (read-only keys raise `PermissionError`, `403`). Hidden or unavailable workspaces, ideas or providers raise `NotFoundError` (`404`); validation failures raise `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`); stale revisions, changed destinations or connections and reused request IDs with different payloads raise plain `ApiError` (`409`, `not_valid`, message `Check the linked issues and request ID`); provider failures raise `ServerError` (`503`, `service_unavailable`). GET list follows the GET retry rules, while both POSTs are never replayed after an uncertain delivery, read timeout, reset or `5xx`; `429` follows [Retries](#retries). Invalid `idea_id` values and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
+`idea_issues.list(idea_id)` sends `GET /ideas/{idea_id}/issues`, `idea_issues.search(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues/search`, `idea_issues.create(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues`, `idea_issues.update(idea_id, issue_id, attrs)` sends `PATCH /ideas/{idea_id}/issues/{issue_id}`, `idea_issues.refresh(idea_id, issue_id)` sends `POST /ideas/{idea_id}/issues/{issue_id}/refresh`, `idea_issues.status_event(idea_id, issue_id, attrs)` sends `POST /ideas/{idea_id}/issues/{issue_id}/status`, and `idea_issues.unlink(idea_id, issue_id, attrs)` sends `DELETE /ideas/{idea_id}/issues/{issue_id}`. All seven use the Gist link ID for `issue_id`, validate and percent-encode both IDs once, and return the complete decoded response as a plain dictionary (not a `List` and not an unwrapped envelope). `list`, `search`, `create`, `update`, `refresh` and `unlink` validate the `issues` marker and preserve `providers`, `github_destination`, `jira_destination` and unknown top-level keys alongside `issues`; `status_event` validates the `accepted` marker. A 200 body with `errors` but no marker raises `UnprocessableEntityError`. There is no paging or `next_page`. `idea_issues.search` requires `provider` and `query`, is a read-only POST allowlisted for read-only keys and never paginates. `idea_issues.create` is one POST used either to link an existing issue or to create a new one: link with `identifier`, and for Jira or external providers also pass explicit `confirm=True` and the current revision (`jira_revision` or `provider_revision`); create with `title`, the caller's own `request_id` and explicit `confirm=True` plus provider-specific destination or repository fields. `provider` defaults to Linear when omitted; Linear creation accepts `destination` and `projects_developer_app_id`, GitHub creation uses the strings from the returned `github_destination` (`repository`, `repository_id`, `visibility`), Jira creation takes `jira_revision` and a flat `fields` map of scalar strings or numbers (and requires `create_enabled`), and external providers take `provider_revision`. Only pass caller-approved `confirm=True`, `request_id`, revisions and destinations: the SDK never invents approval, request IDs, confirmations or destinations.
+
+`idea_issues.update` sends exactly `sync` (strict JSON boolean; explicit `False` is preserved) and `confirm=True` and never infers or changes sync. `idea_issues.refresh` takes no attributes and sends a bodyless `POST` with no `Content-Type`. `idea_issues.unlink` sends `confirm=True` in the DELETE JSON body, never the query string, and does not infer confirmation. `idea_issues.status_event` sends caller-owned `delivery_id` (UUID string), integer Unix `timestamp` seconds within 300 seconds of server time, `external_id` and `state_type`; repeat a duplicate completed delivery with the same `delivery_id` and `timestamp` and it returns the complete accepted object including `accepted: True`. `idea_issues.list` and `idea_issues.search` require OAuth scope `read_ideas` or a workspace API key (read-only keys may list and search); `idea_issues.create`, `idea_issues.refresh` and `idea_issues.unlink` require `write_ideas` or a full workspace API key; `idea_issues.update` requires `publish_feedback` or a full workspace API key; controlling links (`sync: True`) additionally require `publish_feedback` for `refresh`, `status_event` and `unlink`. `idea_issues.status_event` requires a separate client authenticated with the linked external provider application's Gist OAuth grant; workspace API keys and other OAuth applications raise `PermissionError` (`403`). Hidden or unavailable workspaces, ideas, links or providers raise `NotFoundError` (`404`); validation failures raise `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`); stale revisions, changed destinations or connections, outdated link snapshots and reused request IDs with different payloads raise plain `ApiError` (`409`, `not_valid`, message `Check the linked issues and request ID`); provider failures raise `ServerError` (`503`, `service_unavailable`). GET list follows the GET retry rules, while writes and search are never replayed after an uncertain delivery, read timeout, reset or `5xx`; `429` follows [Retries](#retries). The SDK applies no local business validation to `sync`, `confirm`, event UUIDs, timestamps or state types. Invalid `idea_id`/`issue_id` values and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
 
 Choose one linking or creation example for your provider. Replace the sample IDs, destinations and revisions with current values. Each new issue needs its own request ID.
 
@@ -1082,6 +1084,7 @@ Choose one linking or creation example for your provider. Replace the sample IDs
 
 ```python
 import os
+import time
 
 from gist_api import ApiError, Client
 
@@ -1156,6 +1159,35 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
         confirm=True,
     )
 
+    # Sync control: PATCH with sync and explicit confirmation; returns the whole updated list
+    updated = client.idea_issues.update(42, 7, sync=False, confirm=True)
+    print(
+        "updated providers:",
+        [provider["provider"] for provider in updated.get("providers", [])],
+    )
+    client.idea_issues.update(42, 7, sync=True, confirm=True)
+
+    # Refresh a link from its provider (takes no attributes and sends no body)
+    refreshed = client.idea_issues.refresh(42, 7)
+    print("refreshed:", [issue["identifier"] for issue in refreshed["issues"]])
+
+    # Unlink with explicit confirmation in the DELETE JSON body
+    remaining = client.idea_issues.unlink(42, 7, confirm=True)
+    print("remaining:", [issue["identifier"] for issue in remaining["issues"]])
+
+    # Status events use the linked provider application's OAuth client, not a workspace key.
+    # Reuse the same caller-owned delivery_id and timestamp when repeating a delivery.
+    with Client(access_token=os.environ["GIST_PROVIDER_OAUTH_TOKEN"]) as provider_client:
+        accepted = provider_client.idea_issues.status_event(
+            42,
+            7,
+            delivery_id="123e4567-e89b-12d3-a456-426614174000",
+            timestamp=int(time.time()),
+            external_id="ext-7",
+            state_type="completed",
+        )
+    print("accepted:", accepted["accepted"])
+
     try:
         # A stale revision or reused request_id returns 409; the SDK does not retry or re-confirm
         client.idea_issues.create(
@@ -1179,6 +1211,7 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
 ```python
 import asyncio
 import os
+import time
 
 from gist_api import ApiError, AsyncClient
 
@@ -1254,6 +1287,37 @@ async def main() -> None:
             request_id="app-1",
             confirm=True,
         )
+
+        # Sync control: PATCH with sync and explicit confirmation; returns the whole updated list
+        updated = await client.idea_issues.update(42, 7, sync=False, confirm=True)
+        print(
+            "updated providers:",
+            [provider["provider"] for provider in updated.get("providers", [])],
+        )
+        await client.idea_issues.update(42, 7, sync=True, confirm=True)
+
+        # Refresh a link from its provider (takes no attributes and sends no body)
+        refreshed = await client.idea_issues.refresh(42, 7)
+        print("refreshed:", [issue["identifier"] for issue in refreshed["issues"]])
+
+        # Unlink with explicit confirmation in the DELETE JSON body
+        remaining = await client.idea_issues.unlink(42, 7, confirm=True)
+        print("remaining:", [issue["identifier"] for issue in remaining["issues"]])
+
+        # Status events use the linked provider application's OAuth client, not a workspace key.
+        # Reuse the same caller-owned delivery_id and timestamp when repeating a delivery.
+        async with AsyncClient(
+            access_token=os.environ["GIST_PROVIDER_OAUTH_TOKEN"]
+        ) as provider_client:
+            accepted = await provider_client.idea_issues.status_event(
+                42,
+                7,
+                delivery_id="123e4567-e89b-12d3-a456-426614174000",
+                timestamp=int(time.time()),
+                external_id="ext-7",
+                state_type="completed",
+            )
+        print("accepted:", accepted["accepted"])
 
         try:
             # A stale revision or reused request_id returns 409; the SDK does not retry or re-confirm
@@ -1503,7 +1567,7 @@ All SDK errors inherit from `gist_api.Error`; local misuse arguments raise `Valu
 | `gist_api.ServerError` | 5xx | |
 | `gist_api.ConnectionError` | — | Timeouts, refused connections, DNS and TLS failures; the original exception is available as `cause` and `__cause__`. |
 
-Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record or list key and gets that instead, it raises `UnprocessableEntityError` whose message is the first error message in the body, or `The API returned errors with HTTP 200` when the body has none. The presence of the expected key wins even if `errors` is also present. Whole-body methods without a marker (`contacts.batch_status`, `subscription_types.subscribe`, `subscription_types.unsubscribe`, `forms.subscribe`, `campaigns.subscribe`, `campaigns.unsubscribe`) return such bodies unchanged. Whole-body marker operations (`client.token_info` expects `workspace_id`, `contacts.batch_create` expects `batch_id`, `collections.update_contents` and `help_center.update_contents` expect `success`, `article_redirects.delete` expects `deleted`, deletes of articles, collections and news items expect `message`, and `idea_issues.list`, `idea_issues.search` and `idea_issues.create` expect `issues`) raise the same `UnprocessableEntityError`.
+Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record or list key and gets that instead, it raises `UnprocessableEntityError` whose message is the first error message in the body, or `The API returned errors with HTTP 200` when the body has none. The presence of the expected key wins even if `errors` is also present. Whole-body methods without a marker (`contacts.batch_status`, `subscription_types.subscribe`, `subscription_types.unsubscribe`, `forms.subscribe`, `campaigns.subscribe`, `campaigns.unsubscribe`) return such bodies unchanged. Whole-body marker operations (`client.token_info` expects `workspace_id`, `contacts.batch_create` expects `batch_id`, `collections.update_contents` and `help_center.update_contents` expect `success`, `article_redirects.delete` expects `deleted`, deletes of articles, collections and news items expect `message`, `idea_issues.list`, `idea_issues.search`, `idea_issues.create`, `idea_issues.update`, `idea_issues.refresh` and `idea_issues.unlink` expect `issues`, and `idea_issues.status_event` expects `accepted`) raise the same `UnprocessableEntityError`.
 
 Error messages use the first structured error's `code` and `message`, then the first usable string when there are no structured errors, then top-level `message`, top-level `error`, and finally `HTTP <status>` (or `The API returned errors with HTTP <status>` for HTTP 200 error bodies). Non-JSON error bodies preserve the raw body and fallback status message. An empty 2xx response returns `None` before list wrapping (an empty page for list methods); invalid nonempty JSON in a 2xx response raises plain `ApiError` with message `Invalid JSON in response (HTTP <status>)` and is not retried. Non-object 2xx JSON is returned unchanged or wraps as an empty page, never as a field error.
 
@@ -1551,7 +1615,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (165 operations and 512 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (169 operations and 520 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 
