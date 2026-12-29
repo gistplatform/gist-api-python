@@ -694,6 +694,44 @@ def test_insights_extract_keeps_confirmation_and_id_explicit_and_surfaces_errors
     assert all(call.request.method != "GET" for call in respx_mock.calls)
 
 
+@pytest.mark.operation("insights.extract")
+def test_insights_extract_rejects_unencodable_text_without_leaking_transcript(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="tok")
+    url = "https://api.getgist.com/insights/extractions"
+    marker = "Need a calendar for me@example.org"
+    payload = {
+        "request_id": "interview-surrogate",
+        "confirm": True,
+        "messages": [
+            {"from": "teammate", "text": f"{marker} \ud800 tail"},
+            {"from": "customer", "text": "Another private sentence"},
+        ],
+    }
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"extraction": {"status": "queued"}})
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        run(client.insights.extract(payload))
+
+    error = exc_info.value
+    assert type(error) is ValueError
+    assert str(error) == "attributes contain text that cannot be encoded as UTF-8"
+    for text in (str(error), repr(error)):
+        assert marker not in text
+        assert "Another private sentence" not in text
+        assert "\ud800" not in text
+        assert "interview-surrogate" not in text
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    assert len(route.calls) == 0
+    assert len(respx_mock.calls) == 0
+
+
 @pytest.mark.case("RES-399")
 @pytest.mark.operation("insights.extraction")
 def test_insights_extraction_fetches_an_extraction_by_opaque_request_id_in_any_state(

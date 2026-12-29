@@ -68,7 +68,7 @@ Positional IDs accept strings or integers, are required and must not be blank, `
 
 ## Authentication
 
-Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). API keys work on every endpoint.
+Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). API keys work on every endpoint except `idea_issues.status_event`, which requires a provider OAuth token issued to the linked provider application's Gist OAuth grant.
 
 OAuth access tokens work only on the resources an app's scopes cover; elsewhere the API returns `401` (`AuthenticationError`).
 

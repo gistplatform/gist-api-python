@@ -51,14 +51,17 @@ class Insights(BaseResource):
         /,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        return cast(
-            dict[str, Any],
-            self._post(
+        try:
+            result = self._post(
                 "/insights/extractions",
                 merge_attributes(attrs, kwargs),
                 envelope="extraction",
-            ),
-        )
+            )
+        except UnicodeEncodeError:
+            pass
+        else:
+            return cast(dict[str, Any], result)
+        raise ValueError("attributes contain text that cannot be encoded as UTF-8")
 
     def extraction(self, request_id: str | int, /) -> dict[str, Any]:
         return cast(
@@ -113,14 +116,17 @@ class AsyncInsights(AsyncBaseResource):
         /,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        return cast(
-            dict[str, Any],
-            await self._post(
+        try:
+            result = await self._post(
                 "/insights/extractions",
                 merge_attributes(attrs, kwargs),
                 envelope="extraction",
-            ),
-        )
+            )
+        except UnicodeEncodeError:
+            pass
+        else:
+            return cast(dict[str, Any], result)
+        raise ValueError("attributes contain text that cannot be encoded as UTF-8")
 
     async def extraction(self, request_id: str | int, /) -> dict[str, Any]:
         return cast(
