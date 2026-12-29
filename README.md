@@ -1,6 +1,6 @@
 # gist-sdk
 
-The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, article redirects, news, file uploads and ecommerce.
+The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, news, file uploads and ecommerce.
 
 Install `gist-sdk` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
 
@@ -80,7 +80,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
 | `client.token_info` | Yes, with any valid token |
-| Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, article redirects, assets, news, ecommerce | No: API key only |
+| Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
 Read-only API keys allow GET requests and `conversations.search` (`POST /conversations/search`); any other write raises `gist_api.PermissionError` (`403`). `gist_api.PermissionError` shadows the built-in exception name if imported directly.
 
@@ -562,6 +562,27 @@ client.article_redirects.delete(8)  # => {"id": 8, "deleted": True}
 
 Article redirects require a workspace API key; OAuth tokens are rejected. Read-only keys can list and find redirects but cannot create, update or delete them. `update` accepts only destination fields (`target_type`, `target_id`, `anchor`), and `delete` returns the whole `{"id", "deleted"}` body rather than a wrapped redirect.
 
+## Collection and help center contents
+
+```python
+# Read collection contents and the Help Center home page
+page = client.collections.contents("42", language="en", page=1, per_page=50)
+for item in page:
+    print(item["position"], item["type"], item["id"])
+client.help_center.contents(language="en")
+
+# Updates send only a JSON object with one of order, move or remove
+client.collections.update_contents(
+    "42", move=["article_7", {"type": "collection", "id": 8}], position=1
+)
+client.collections.update_contents("42", order=["article_7", "collection_8"])
+client.collections.update_contents("42", remove=["collection_8"])
+client.help_center.update_contents(order=["collection_42", "collection_57"])
+client.help_center.update_contents(remove=["collection_57"])
+```
+
+Collection and Help Center contents require a workspace API key; OAuth tokens are rejected. Read-only keys can read contents but cannot update them. Reads return `items` and a `page` metadata object, and page links preserve `language`, `page` and `per_page`. Updates accept exactly one of `order`, `move` or `remove`; `position` is allowed only with `move`; entries are `article_N`/`collection_N` strings or `{"type": "article" | "collection", "id": N}` objects and are sent unchanged. Home accepts collections only. Updates return the whole `{"success": True}` body or raise `UnprocessableEntityError` with the flat API message for invalid combinations.
+
 ## Assets
 
 ```python
@@ -789,7 +810,7 @@ All SDK errors inherit from `gist_api.Error`; local misuse arguments raise `Valu
 | `gist_api.ServerError` | 5xx | |
 | `gist_api.ConnectionError` | — | Timeouts, refused connections, DNS and TLS failures; the original exception is available as `cause` and `__cause__`. |
 
-Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record or list key and gets that instead, it raises `UnprocessableEntityError` whose message is the first error message in the body, or `The API returned errors with HTTP 200` when the body has none. The presence of the expected key wins even if `errors` is also present. Whole-body methods without a marker (`contacts.batch_status`, `subscription_types.subscribe`, `subscription_types.unsubscribe`, `forms.subscribe`, `campaigns.subscribe`, `campaigns.unsubscribe`) return such bodies unchanged. Whole-body marker operations (`client.token_info` expects `workspace_id`, `contacts.batch_create` expects `batch_id`, `article_redirects.delete` expects `deleted`, and deletes of articles, collections and news items expect `message`) raise the same `UnprocessableEntityError`.
+Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record or list key and gets that instead, it raises `UnprocessableEntityError` whose message is the first error message in the body, or `The API returned errors with HTTP 200` when the body has none. The presence of the expected key wins even if `errors` is also present. Whole-body methods without a marker (`contacts.batch_status`, `subscription_types.subscribe`, `subscription_types.unsubscribe`, `forms.subscribe`, `campaigns.subscribe`, `campaigns.unsubscribe`) return such bodies unchanged. Whole-body marker operations (`client.token_info` expects `workspace_id`, `contacts.batch_create` expects `batch_id`, `collections.update_contents` and `help_center.update_contents` expect `success`, `article_redirects.delete` expects `deleted`, and deletes of articles, collections and news items expect `message`) raise the same `UnprocessableEntityError`.
 
 Error messages use the first structured error's `code` and `message`, then the first usable string when there are no structured errors, then top-level `message`, top-level `error`, and finally `HTTP <status>` (or `The API returned errors with HTTP <status>` for HTTP 200 error bodies). Non-JSON error bodies preserve the raw body and fallback status message. An empty 2xx response returns `None` before list wrapping (an empty page for list methods); invalid nonempty JSON in a 2xx response raises plain `ApiError` with message `Invalid JSON in response (HTTP <status>)` and is not retried. Non-object 2xx JSON is returned unchanged or wraps as an empty page, never as a field error.
 
@@ -837,7 +858,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (135 operations and 452 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (139 operations and 460 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

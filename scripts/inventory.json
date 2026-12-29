@@ -134,7 +134,11 @@
     "article_redirects.find",
     "article_redirects.create",
     "article_redirects.update",
-    "article_redirects.delete"
+    "article_redirects.delete",
+    "collections.contents",
+    "collections.update_contents",
+    "help_center.contents",
+    "help_center.update_contents"
   ],
   "cases": [
     "CORE-001",
@@ -588,6 +592,14 @@
     "RES-317",
     "RES-318",
     "RES-319",
-    "RES-320"
+    "RES-320",
+    "RES-321",
+    "RES-322",
+    "RES-323",
+    "RES-324",
+    "RES-325",
+    "RES-326",
+    "RES-327",
+    "RES-328"
   ]
 }

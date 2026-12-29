@@ -155,6 +155,10 @@ EXPECTED_OPERATIONS: tuple[str, ...] = (
     "article_redirects.create",
     "article_redirects.update",
     "article_redirects.delete",
+    "collections.contents",
+    "collections.update_contents",
+    "help_center.contents",
+    "help_center.update_contents",
 )
 OPERATION_COUNT = len(EXPECTED_OPERATIONS)
 _EXPECTED_CORE_CASES = tuple(f"CORE-{index:03d}" for index in range(1, 133))
@@ -172,8 +176,21 @@ _EXPECTED_ARTICLE_REDIRECT_CASES = (
     "RES-319",
     "RES-320",
 )
+_EXPECTED_CONTENTS_CASES = (
+    "RES-321",
+    "RES-322",
+    "RES-323",
+    "RES-324",
+    "RES-325",
+    "RES-326",
+    "RES-327",
+    "RES-328",
+)
 EXPECTED_CASES = (
-    _EXPECTED_CORE_CASES + _EXPECTED_BASE_RESOURCE_CASES + _EXPECTED_ARTICLE_REDIRECT_CASES
+    _EXPECTED_CORE_CASES
+    + _EXPECTED_BASE_RESOURCE_CASES
+    + _EXPECTED_ARTICLE_REDIRECT_CASES
+    + _EXPECTED_CONTENTS_CASES
 )
 CASE_PATTERN = re.compile(r"(?:CORE|RES)-\d{3}")
 _CLIENT_NON_OPERATIONS = frozenset({"DEFAULT_BASE_URL", "base_url", "close", "aclose"})

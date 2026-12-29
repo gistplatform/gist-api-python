@@ -17,6 +17,7 @@ from .resources.deals import AsyncDeals, Deals
 from .resources.ecommerce import AsyncEcommerce, Ecommerce
 from .resources.events import AsyncEvents, Events
 from .resources.forms import AsyncForms, Forms
+from .resources.help_center import AsyncHelpCenter, HelpCenter
 from .resources.news_centers import AsyncNewsCenters, NewsCenters
 from .resources.news_items import AsyncNewsItems, NewsItems
 from .resources.notes import AsyncNotes, Notes
@@ -61,6 +62,7 @@ class Client:
         self.news_items = NewsItems(self._transport)
         self.news_centers = NewsCenters(self._transport)
         self.collections = Collections(self._transport)
+        self.help_center = HelpCenter(self._transport)
         self.article_redirects = ArticleRedirects(self._transport)
         self.assets = Assets(self._transport)
         self.articles = Articles(self._transport)
@@ -136,6 +138,7 @@ class AsyncClient:
         self.news_items = AsyncNewsItems(self._transport)
         self.news_centers = AsyncNewsCenters(self._transport)
         self.collections = AsyncCollections(self._transport)
+        self.help_center = AsyncHelpCenter(self._transport)
         self.article_redirects = AsyncArticleRedirects(self._transport)
         self.assets = AsyncAssets(self._transport)
         self.articles = AsyncArticles(self._transport)

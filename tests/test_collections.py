@@ -9,7 +9,13 @@ import httpx
 import pytest
 import respx
 
-from gist_api import AsyncList, List, UnprocessableEntityError
+from gist_api import (
+    AsyncList,
+    ConnectionError,
+    List,
+    PermissionError,
+    UnprocessableEntityError,
+)
 
 
 @pytest.fixture
@@ -317,3 +323,229 @@ def test_collections_attributes_merge_keywords_win_and_inputs_stay_unchanged(
         {"translations": {"en": {"name": "Old"}}, "id": 7, "name": "Updated"},
     )
     assert update_attrs == update_snapshot
+
+
+@pytest.mark.case("RES-321")
+@pytest.mark.operation("collections.contents")
+def test_collections_contents_requests_contents_with_query_params_and_returns_items_list(
+    mode: str,
+    run: Callable[[Any], Any],
+    collections: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/collections/42/contents?language=en&page=2&per_page=10"
+    page_metadata = {"first": url, "last": url}
+    items = [
+        {
+            "type": "article",
+            "id": 7,
+            "title": "Reset",
+            "language": "en",
+            "status": "published",
+            "position": 1,
+        },
+        {"type": "collection", "id": 8, "name": "Guides", "position": 2},
+    ]
+    route = respx_mock.get(url).mock(
+        return_value=httpx.Response(200, json={"items": items, "page": page_metadata})
+    )
+
+    page = run(collections.contents("42", language="en", page=2, per_page=10))
+
+    assert isinstance(page, List if mode == "sync" else AsyncList)
+    assert page.to_list() == items
+    assert page.pages == page_metadata
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    assert request.content == b""
+    assert "content-type" not in request.headers
+
+
+@pytest.mark.case("RES-322")
+@pytest.mark.operation("collections.contents")
+def test_collections_contents_preserves_language_when_following_next_page(
+    run: Callable[[Any], Any],
+    collections: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    first_url = "https://api.getgist.com/collections/42/contents?language=en&page=1&per_page=1"
+    next_url = "https://api.getgist.com/collections/42/contents?language=en&page=2&per_page=1"
+    first_item = {
+        "type": "article",
+        "id": 7,
+        "title": "Reset",
+        "language": "en",
+        "status": "published",
+        "position": 1,
+    }
+    second_item = {
+        "type": "article",
+        "id": 9,
+        "title": "Billing",
+        "language": "en",
+        "status": "draft",
+        "position": 2,
+    }
+    first_route = respx_mock.get(first_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={"items": [first_item], "page": {"next": next_url}},
+        )
+    )
+    second_route = respx_mock.get(next_url).mock(
+        return_value=httpx.Response(200, json={"items": [second_item], "page": {}})
+    )
+
+    first_page = run(collections.contents("42", language="en", page=1, per_page=1))
+
+    assert first_page.to_list() == [first_item]
+    assert first_page.pages == {"next": next_url}
+    assert first_page.has_next_page is True
+
+    second_page = run(first_page.next_page())
+
+    assert second_page is not None
+    assert second_page.to_list() == [second_item]
+    assert second_page.pages == {}
+    assert second_page.has_next_page is False
+    assert len(first_route.calls) == 1
+    assert len(second_route.calls) == 1
+    assert str(first_route.calls[0].request.url) == first_url
+    assert str(second_route.calls[0].request.url) == next_url
+
+
+@pytest.mark.case("RES-323")
+@pytest.mark.operation("collections.update_contents")
+def test_collections_update_contents_patches_json_and_returns_whole_success_body(
+    run: Callable[[Any], Any],
+    collections: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/collections/42/contents"
+    payload = {"order": ["article_7", "collection_8"]}
+    route = respx_mock.patch(url).mock(return_value=httpx.Response(200, json={"success": True}))
+
+    result = run(collections.update_contents("42", order=["article_7", "collection_8"]))
+
+    assert result == {"success": True}
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+
+
+@pytest.mark.case("RES-324")
+@pytest.mark.operation("collections.update_contents")
+def test_collections_update_contents_moves_mixed_item_shapes_with_position(
+    run: Callable[[Any], Any],
+    collections: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/collections/42/contents"
+    entries = ["article_7", {"type": "collection", "id": 8}]
+    snapshot = copy.deepcopy(entries)
+    payload = {"move": ["article_7", {"type": "collection", "id": 8}], "position": 1}
+    route = respx_mock.patch(url).mock(return_value=httpx.Response(200, json={"success": True}))
+
+    result = run(collections.update_contents("42", move=entries, position=1))
+
+    assert result == {"success": True}
+    assert entries == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+
+
+@pytest.mark.operation("collections.update_contents")
+def test_collections_update_contents_raises_flat_422_message_for_invalid_position(
+    run: Callable[[Any], Any],
+    collections: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/collections/42/contents"
+    payload = {"move": ["article_7"], "position": 0}
+    route = respx_mock.patch(url).mock(
+        return_value=httpx.Response(
+            422,
+            json={"message": "Position must be a positive integer"},
+        )
+    )
+
+    with pytest.raises(UnprocessableEntityError) as exc_info:
+        run(collections.update_contents("42", move=["article_7"], position=0))
+
+    error = exc_info.value
+    assert error.status == 422
+    assert error.message == "Position must be a positive integer"
+    assert error.errors == []
+    assert len(route.calls) == 1
+    _expect_json(route.calls[0].request, payload)
+
+
+@pytest.mark.operation("collections.update_contents")
+def test_collections_update_contents_raises_permission_error_for_read_only_key(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/collections/42/contents"
+    errors = [{"code": "action_forbidden", "message": "This API key is read only"}]
+    route = respx_mock.patch(url).mock(return_value=httpx.Response(403, json={"errors": errors}))
+    client = make_client(access_token="read-only-tok")
+
+    with pytest.raises(PermissionError) as exc_info:
+        run(client.collections.update_contents("42", order=["article_7"]))
+
+    error = exc_info.value
+    assert error.status == 403
+    assert error.code == "action_forbidden"
+    assert error.message == "This API key is read only"
+    assert len(route.calls) == 1
+    assert route.calls[0].request.headers["authorization"] == "Bearer read-only-tok"
+    _expect_json(route.calls[0].request, {"order": ["article_7"]})
+
+
+@pytest.mark.operation("collections.contents")
+@pytest.mark.operation("collections.update_contents")
+def test_collections_contents_rejects_invalid_ids_before_io(
+    run: Callable[[Any], Any],
+    collections: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    for value in (None, "", "   "):
+        with pytest.raises(ValueError, match="^collection_id is required$"):
+            run(collections.contents(value))
+        with pytest.raises(ValueError, match="^collection_id is required$"):
+            run(collections.update_contents(value, order=["article_7"]))
+    for value in (".", ".."):
+        with pytest.raises(ValueError, match="^collection_id is invalid$"):
+            run(collections.contents(value))
+        with pytest.raises(ValueError, match="^collection_id is invalid$"):
+            run(collections.update_contents(value, order=["article_7"]))
+
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(collections.update_contents("42", "bad"))  # type: ignore[arg-type]
+
+    assert len(respx_mock.calls) == 0
+
+
+@pytest.mark.operation("collections.update_contents")
+def test_collections_update_contents_does_not_retry_after_lost_response(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/collections/42/contents"
+    timeout = httpx.ReadTimeout("timed out")
+    route = respx_mock.patch(url).mock(side_effect=timeout)
+    client = make_client(access_token="tok", max_retries=2)
+
+    with pytest.raises(ConnectionError) as exc_info:
+        run(client.collections.update_contents("42", order=["article_7"]))
+
+    assert exc_info.value.cause is timeout
+    assert len(route.calls) == 1
+    _expect_json(route.calls[0].request, {"order": ["article_7"]})
