@@ -612,6 +612,16 @@ client.tickets.list(
     per_page=50,
     starting_after=first.pages["starting_after"],
 )
+
+# Create, convert and update tickets (JSON only, unwrap the ticket envelope)
+client.tickets.create(
+    ticket_type_id=9,
+    title="Refund",
+    contact={"email": "ada@example.com"},
+    message={"body": "I was charged twice", "from": {"type": "contact"}},
+)
+client.conversations.convert_to_ticket(42, ticket_type_id=9, title="Charged twice")
+client.tickets.update(7, title="Recount", skip_notifications=False)
 ```
 
 `ticket_types.list`, `ticket_types.find`, `ticket_states.list`, `tickets.list`, `tickets.search` and `tickets.find` require the `read_tickets` OAuth scope or a workspace API key; the read-only guard permits their GET routes and `tickets.search`. When tickets are unavailable for the workspace every ticket route returns `404` (`NotFoundError`). `ticket_types` and `ticket_states` are single-page lists with no `pages` metadata, and `ticket_states.list` includes archived states. `archived=True` selects archived ticket types only; the default lists active types. `tickets.list` returns a `List` (or `AsyncList`); an empty result comes back as `{"tickets": {}}` and an empty list, `per_page` defaults to 50 and is capped at 150, `sort` or `order_by` accepts `updated_at` or `created_at`, and `order` accepts `asc` or `desc`. Cursor pages return `pages["starting_after"]` and `pages["next"]`; `next_page()` and `auto_paging_iter()` follow `pages["next"]`, preserving opaque cursor suffixes (including `.bound`) and filters. `tickets.search` is documented under [Ticket search](#ticket-search).
@@ -654,6 +664,110 @@ async def main() -> None:
         following = await results.next_page()
         if following is not None:
             print([ticket["id"] for ticket in following])  # [2]
+
+
+asyncio.run(main())
+```
+
+### Ticket writes
+
+`tickets.create(attrs)` posts `POST /tickets`, `conversations.convert_to_ticket(conversation_id, attrs)` posts `POST /conversations/{conversation_id}/convert` and `tickets.update(id, attrs)` patches `PATCH /tickets/{id}`. All send JSON only and unwrap the `ticket` envelope (`201` for create and conversion, `200` for update). They require the `write_tickets` OAuth scope or a full workspace API key, and customer `tickets.create` and `conversations.convert_to_ticket` also require `write_conversations`; read-only keys raise `PermissionError` (`403`). `tickets.create` takes an active `ticket_type_id`, a title and a `contact` with exactly one of `id`, `user_id` or `email`. Customer tickets take a `message` with `body` and a `from` object; internal tickets instead take `conversation_id`, `team_assigned_id` and `teammate_assigned_id`. Omitting `team_assigned_id` uses the ticket type's default team while explicit `None` keeps no team. Actors accept `teammate_id`, `email` or a `from` object; in Python keyword `from_=` maps to wire key `from`, while a literal `from` dictionary key is preserved. `tickets.update` passes nested `fields` values such as `None`, numbers and booleans and explicit `False` `skip_notifications` unchanged; the API rejects `contact`, `message` and assignment keys on update and conversion with `422`. Conversion prefills omitted attributes from the conversation while explicit `None` clears a prefill. A duplicate conversion raises plain `ApiError` with status `409`, message `HTTP 409` and the existing ticket in `json.loads(error.body)["ticket"]`; the SDK never turns it into a retry or creates a second ticket. Writes are never retried after an uncertain delivery, read timeout, reset or `5xx`; validation failures raise `UnprocessableEntityError`, read-only or missing-scope calls raise `PermissionError`, and unavailable tickets or types return `NotFoundError`. The SDK adds no business validation beyond local ID and argument checks.
+
+#### Sync ticket write example
+
+```python
+import json
+import os
+
+from gist_api import ApiError, Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    customer = client.tickets.create(
+        ticket_type_id=9,
+        title="Refund",
+        contact={"email": "ada@example.com"},
+        message={"body": "I was charged twice", "from": {"type": "contact"}},
+        teammate_id=5,
+        skip_notifications=False,
+    )
+    print(customer["id"])  # 7
+
+    internal = client.tickets.create(
+        ticket_type_id=10,
+        title="Stock",
+        contact={"id": 42},
+        team_assigned_id=None,
+        from_={"type": "bot"},
+    )
+    print(internal["team_assigned_id"])  # None
+
+    converted = client.conversations.convert_to_ticket(
+        42, ticket_type_id=9, title="Charged twice"
+    )
+    print(converted["id"])  # 8
+
+    updated = client.tickets.update(
+        7,
+        title="Recount",
+        fields={"14": "Billing", "17": False},
+        skip_notifications=False,
+    )
+    print(updated["title"])  # Recount
+
+    try:
+        client.conversations.convert_to_ticket(42, ticket_type_id=9)
+    except ApiError as error:
+        print(error.status, json.loads(error.body)["ticket"]["id"])  # 409 8
+```
+
+#### Async ticket write example
+
+```python
+import asyncio
+import json
+import os
+
+from gist_api import ApiError, AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        customer = await client.tickets.create(
+            ticket_type_id=9,
+            title="Refund",
+            contact={"email": "ada@example.com"},
+            message={"body": "I was charged twice", "from": {"type": "contact"}},
+            teammate_id=5,
+            skip_notifications=False,
+        )
+        print(customer["id"])  # 7
+
+        internal = await client.tickets.create(
+            ticket_type_id=10,
+            title="Stock",
+            contact={"id": 42},
+            team_assigned_id=None,
+            from_={"type": "bot"},
+        )
+        print(internal["team_assigned_id"])  # None
+
+        converted = await client.conversations.convert_to_ticket(
+            42, ticket_type_id=9, title="Charged twice"
+        )
+        print(converted["id"])  # 8
+
+        updated = await client.tickets.update(
+            7,
+            title="Recount",
+            fields={"14": "Billing", "17": False},
+            skip_notifications=False,
+        )
+        print(updated["title"])  # Recount
+
+        try:
+            await client.conversations.convert_to_ticket(42, ticket_type_id=9)
+        except ApiError as error:
+            print(error.status, json.loads(error.body)["ticket"]["id"])  # 409 8
 
 
 asyncio.run(main())
@@ -934,7 +1048,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (145 operations and 472 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (148 operations and 478 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

@@ -97,12 +97,12 @@ def test_real_inventory_is_complete_and_unique() -> None:
     assert list(inventory.cases) == cases
     assert operations == list(parity.EXPECTED_OPERATIONS)
     assert cases == list(parity.EXPECTED_CASES)
-    assert len(operations) == 145
-    assert len(set(operations)) == 145
-    assert len(cases) == 472
-    assert len(set(cases)) == 472
+    assert len(operations) == 148
+    assert len(set(operations)) == 148
+    assert len(cases) == 478
+    assert len(set(cases)) == 478
     expected_cases = [f"CORE-{index:03d}" for index in range(1, 133)]
-    expected_cases += [f"RES-{index:03d}" for index in range(1, 341)]
+    expected_cases += [f"RES-{index:03d}" for index in range(1, 347)]
     assert set(cases) == set(expected_cases)
     assert {
         "client.token_info",
@@ -125,6 +125,9 @@ def test_real_inventory_is_complete_and_unique() -> None:
         "tickets.list",
         "tickets.find",
         "tickets.search",
+        "tickets.create",
+        "conversations.convert_to_ticket",
+        "tickets.update",
     } <= set(operations)
 
 
@@ -141,8 +144,8 @@ def test_cli_standalone_real_inventory() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     output = result.stdout
     assert "PARITY OK" in output
-    assert "operations=145/145 sync, 145/145 async" in output
-    assert "cases=472/472 sync, 472/472 async" in output
+    assert "operations=148/148 sync, 148/148 async" in output
+    assert "cases=478/478 sync, 478/478 async" in output
     assert (
         "client.token_info | sync=gist_api.client.Client.token_info | "
         "async=gist_api.client.AsyncClient.token_info |"
@@ -261,6 +264,35 @@ def test_cli_standalone_real_inventory() -> None:
         "async=gist_api.resources.tickets.AsyncTickets.search |"
     ) in output
     assert (
+        "tickets.create | "
+        "sync=gist_api.resources.tickets.Tickets.create | "
+        "async=gist_api.resources.tickets.AsyncTickets.create |"
+    ) in output
+    assert (
+        "conversations.convert_to_ticket | "
+        "sync=gist_api.resources.conversations.Conversations.convert_to_ticket | "
+        "async=gist_api.resources.conversations.AsyncConversations.convert_to_ticket |"
+    ) in output
+    assert (
+        "tickets.update | "
+        "sync=gist_api.resources.tickets.Tickets.update | "
+        "async=gist_api.resources.tickets.AsyncTickets.update |"
+    ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_create_posts_customer_ticket_with_contact_message_actor_and_fields[sync]"
+    ) in output
+    assert (
+        "tests/test_conversations.py::"
+        "test_conversations_convert_to_ticket_keeps_existing_ticket_in_duplicate_409_without_replay"
+        "[async]"
+    ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_update_preserves_false_skip_notifications_and_custom_fields_without_overrides"
+        "[sync]"
+    ) in output
+    assert (
         "tests/test_tickets.py::"
         "test_tickets_search_posts_nested_filter_query_with_time_filters[sync]"
     ) in output
@@ -335,11 +367,11 @@ def test_duplicate_contract_entries_rejected(
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
-        ("missing_operation", "missing operations: tickets.search"),
+        ("missing_operation", "missing operations: tickets.update"),
         ("stale_operation", "unexpected operations: help_center.search"),
         ("reordered_operations", "operation order differs from expected inventory"),
-        ("missing_case", "missing cases: RES-340"),
-        ("extra_case", "unexpected cases: RES-341"),
+        ("missing_case", "missing cases: RES-346"),
+        ("extra_case", "unexpected cases: RES-347"),
         ("reordered_cases", "case order differs from expected inventory"),
     ],
 )
@@ -357,7 +389,7 @@ def test_inventory_rejects_missing_stale_or_reordered_entries(
     elif mutate == "missing_case":
         cases = cases[:-1]
     elif mutate == "extra_case":
-        cases = cases + ["RES-341"]
+        cases = cases + ["RES-347"]
     else:
         cases = [cases[1], cases[0], *cases[2:]]
     path = tmp_path / f"{mutate}.json"
@@ -518,7 +550,7 @@ def test_unexecuted_async_case_rejected() -> None:
     inventory = parity.load_inventory()
     records = synthetic_records(parity, inventory)
     records = [
-        record for record in records if not (record.mode == "async" and "RES-340" in record.cases)
+        record for record in records if not (record.mode == "async" and "RES-346" in record.cases)
     ]
 
     with pytest.raises(parity.ParityError) as caught:
@@ -526,7 +558,7 @@ def test_unexecuted_async_case_rejected() -> None:
 
     message = str(caught.value)
     assert "uncovered case in async" in message
-    assert "RES-340" in message
+    assert "RES-346" in message
 
 
 def test_missing_async_article_redirect_binding_rejected(
@@ -589,6 +621,43 @@ def test_missing_async_ticket_read_binding_rejected(
         "ticket_states": ticket_states,
         "tickets": tickets,
     }
+    resource_class = getattr(modules[module_name], class_name)
+
+    monkeypatch.delattr(resource_class, method)
+    discovered = parity.discover_clients()
+
+    with pytest.raises(parity.ParityError) as caught:
+        parity.validate_discovery(parity.load_inventory(), discovered)
+
+    message = str(caught.value)
+    assert "missing async operation" in message
+    assert operation in message
+
+
+@pytest.mark.parametrize(
+    ("module_name", "class_name", "method", "operation"),
+    [
+        ("tickets", "AsyncTickets", "create", "tickets.create"),
+        (
+            "conversations",
+            "AsyncConversations",
+            "convert_to_ticket",
+            "conversations.convert_to_ticket",
+        ),
+        ("tickets", "AsyncTickets", "update", "tickets.update"),
+    ],
+)
+def test_missing_async_ticket_write_binding_rejected(
+    module_name: str,
+    class_name: str,
+    method: str,
+    operation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parity = load_parity()
+    from gist_api.resources import conversations, tickets
+
+    modules = {"conversations": conversations, "tickets": tickets}
     resource_class = getattr(modules[module_name], class_name)
 
     monkeypatch.delattr(resource_class, method)

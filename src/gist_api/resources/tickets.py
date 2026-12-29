@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any, cast
 
-from ..helpers import path, require_id
+from ..helpers import merge_attributes, path, require_id
 from ..list import AsyncList, List
 from .base import AsyncBaseResource, BaseResource
 
@@ -33,6 +34,38 @@ class Tickets(BaseResource):
             self._get(path("tickets", require_id(id)), envelope="ticket"),
         )
 
+    def create(
+        self,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._post(
+                "/tickets",
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    def update(
+        self,
+        id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(id)
+        return cast(
+            dict[str, Any],
+            self._patch(
+                path("tickets", ticket),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
 
 class AsyncTickets(AsyncBaseResource):
     async def list(self, **params: Any) -> AsyncList:
@@ -51,4 +84,36 @@ class AsyncTickets(AsyncBaseResource):
         return cast(
             dict[str, Any],
             await self._get(path("tickets", require_id(id)), envelope="ticket"),
+        )
+
+    async def create(
+        self,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._post(
+                "/tickets",
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    async def update(
+        self,
+        id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(id)
+        return cast(
+            dict[str, Any],
+            await self._patch(
+                path("tickets", ticket),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
         )

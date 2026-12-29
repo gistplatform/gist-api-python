@@ -182,9 +182,15 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "tickets.list",
         "tickets.find",
         "tickets.search",
+        "tickets.create",
+        "conversations.convert_to_ticket",
+        "tickets.update",
         "read_tickets",
+        "write_tickets",
+        "write_conversations",
+        "skip_notifications=False",
         "archived=True",
-        "145 operations and 472 contract cases",
+        "148 operations and 478 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -393,6 +399,84 @@ def test_readme_search_examples_repost_body_and_stay_on_configured_origin(
         assert request.url.host == "api.getgist.com"
         assert request.headers["authorization"] == f"Bearer {TOKEN}"
         assert json.loads(request.content) == {"filter_query": expected_filters}
+
+
+@pytest.mark.parametrize("heading", ["Sync ticket write example", "Async ticket write example"])
+def test_readme_ticket_write_examples_create_convert_update_and_show_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    customer_ticket = {"id": 7, "kind": "customer", "title": "Refund"}
+    internal_ticket = {
+        "id": 9,
+        "kind": "internal",
+        "title": "Stock",
+        "team_assigned_id": None,
+    }
+    converted_ticket = {"id": 8, "kind": "customer", "title": "Charged twice"}
+    updated_ticket = {"id": 7, "title": "Recount"}
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        create_route = mock.post("https://api.getgist.com/tickets").mock(
+            side_effect=[
+                httpx.Response(201, json={"ticket": customer_ticket}),
+                httpx.Response(201, json={"ticket": internal_ticket}),
+            ]
+        )
+        convert_route = mock.post("https://api.getgist.com/conversations/42/convert").mock(
+            side_effect=[
+                httpx.Response(201, json={"ticket": converted_ticket}),
+                httpx.Response(409, json={"ticket": converted_ticket}),
+            ]
+        )
+        update_route = mock.patch("https://api.getgist.com/tickets/7").mock(
+            return_value=httpx.Response(200, json={"ticket": updated_ticket})
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == ["7", "None", "8", "Recount", "409 8"]
+    assert create_route.call_count == 2
+    assert convert_route.call_count == 2
+    assert update_route.call_count == 1
+    requests = [
+        call.request
+        for route in (create_route, convert_route, update_route)
+        for call in route.calls
+    ]
+    assert all(request.headers["authorization"] == f"Bearer {TOKEN}" for request in requests)
+    assert all(request.headers["content-type"] == "application/json" for request in requests)
+    assert create_route.calls[0].request.method == "POST"
+    assert create_route.calls[1].request.method == "POST"
+    assert convert_route.calls[0].request.method == "POST"
+    assert convert_route.calls[1].request.method == "POST"
+    assert update_route.calls[0].request.method == "PATCH"
+    assert json.loads(create_route.calls[0].request.content) == {
+        "ticket_type_id": 9,
+        "title": "Refund",
+        "contact": {"email": "ada@example.com"},
+        "message": {"body": "I was charged twice", "from": {"type": "contact"}},
+        "teammate_id": 5,
+        "skip_notifications": False,
+    }
+    assert json.loads(create_route.calls[1].request.content) == {
+        "ticket_type_id": 10,
+        "title": "Stock",
+        "contact": {"id": 42},
+        "team_assigned_id": None,
+        "from": {"type": "bot"},
+    }
+    assert json.loads(convert_route.calls[0].request.content) == {
+        "ticket_type_id": 9,
+        "title": "Charged twice",
+    }
+    assert json.loads(convert_route.calls[1].request.content) == {"ticket_type_id": 9}
+    assert json.loads(update_route.calls[0].request.content) == {
+        "title": "Recount",
+        "fields": {"14": "Billing", "17": False},
+        "skip_notifications": False,
+    }
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

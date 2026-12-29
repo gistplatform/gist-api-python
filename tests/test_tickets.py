@@ -13,6 +13,7 @@ from gist_api import (
     AsyncList,
     AuthenticationError,
     BadRequestError,
+    ConnectionError,
     List,
     NotFoundError,
     PermissionError,
@@ -52,6 +53,13 @@ TICKET = {
     "last_resolved_at": None,
     "url": "https://api.getgist.com/tickets/7",
 }
+
+
+def _expect_json(request: httpx.Request, expected: dict[str, Any]) -> None:
+    assert request.headers["content-type"] == "application/json"
+    assert (
+        request.content == json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode()
+    )
 
 
 @pytest.fixture
@@ -787,3 +795,470 @@ def test_tickets_search_maps_errors_and_preserves_permissions(
     assert errors_route.calls[0].request.content == b'{"filter_query":[]}'
     assert len(respx_mock.calls) == 6
     assert all(call.request.method == "POST" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-341")
+@pytest.mark.operation("tickets.create")
+def test_tickets_create_posts_customer_ticket_with_contact_message_actor_and_fields(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets"
+    customer_ticket = {
+        **TICKET,
+        "id": 7,
+        "kind": "customer",
+        "title": "Refund",
+        "description": "Charged twice",
+        "company_id": 12,
+        "team_assigned_id": None,
+        "linked_conversation_id": None,
+    }
+    payload = {
+        "ticket_type_id": 9,
+        "ticket_state_id": 3,
+        "company_id": 12,
+        "title": "Refund",
+        "description": "Charged twice",
+        "fields": {"14": "Size", "15": True},
+        "skip_notifications": False,
+        "contact": {"email": "ada@example.com"},
+        "message": {"body": "I was charged twice", "from": {"type": "contact"}},
+        "teammate_id": 5,
+    }
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(201, json={"ticket": customer_ticket})
+    )
+    fields = {"14": "Size", "15": True}
+
+    result = run(
+        tickets.create(
+            ticket_type_id=9,
+            ticket_state_id=3,
+            company_id=12,
+            title="Refund",
+            description="Charged twice",
+            fields=fields,
+            skip_notifications=False,
+            contact={"email": "ada@example.com"},
+            message={"body": "I was charged twice", "from": {"type": "contact"}},
+            teammate_id=5,
+        )
+    )
+
+    assert result == customer_ticket
+    assert fields == {"14": "Size", "15": True}
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+
+
+@pytest.mark.case("RES-342")
+@pytest.mark.operation("tickets.create")
+def test_tickets_create_creates_internal_with_omitted_null_team_and_teammate_message(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets"
+    internal_ticket = {
+        **TICKET,
+        "id": 8,
+        "title": "Stock",
+        "team_assigned_id": 6,
+        "teammate_assigned_id": 5,
+    }
+    null_team_ticket = {**internal_ticket, "id": 9, "team_assigned_id": None}
+    customer_ticket = {
+        **TICKET,
+        "id": 10,
+        "kind": "customer",
+        "title": "Follow up",
+        "team_assigned_id": None,
+        "teammate_assigned_id": None,
+    }
+    internal = {
+        "ticket_type_id": 10,
+        "title": "Stock",
+        "contact": {"id": 42},
+        "conversation_id": 77,
+        "teammate_assigned_id": 5,
+        "from": {"type": "bot"},
+    }
+    explicit_null = {
+        "ticket_type_id": 10,
+        "title": "Stock",
+        "contact": {"id": 42},
+        "conversation_id": 77,
+        "team_assigned_id": None,
+        "teammate_assigned_id": 5,
+        "from": {"type": "bot"},
+    }
+    teammate_message = {
+        "ticket_type_id": 9,
+        "title": "Follow up",
+        "contact": {"user_id": "buyer-1"},
+        "message": {
+            "body": "We are on it",
+            "from": {"type": "teammate", "email": "ada@example.com"},
+        },
+        "email": "ada@example.com",
+        "skip_notifications": False,
+    }
+    route = respx_mock.post(url).mock(
+        side_effect=[
+            httpx.Response(201, json={"ticket": internal_ticket}),
+            httpx.Response(201, json={"ticket": null_team_ticket}),
+            httpx.Response(201, json={"ticket": customer_ticket}),
+        ]
+    )
+
+    first = run(
+        tickets.create(
+            ticket_type_id=10,
+            title="Stock",
+            contact={"id": 42},
+            conversation_id=77,
+            teammate_assigned_id=5,
+            from_={"type": "bot"},
+        )
+    )
+    second = run(
+        tickets.create(
+            ticket_type_id=10,
+            title="Stock",
+            contact={"id": 42},
+            conversation_id=77,
+            team_assigned_id=None,
+            teammate_assigned_id=5,
+            from_={"type": "bot"},
+        )
+    )
+    third = run(
+        tickets.create(
+            ticket_type_id=9,
+            title="Follow up",
+            contact={"user_id": "buyer-1"},
+            message={
+                "body": "We are on it",
+                "from": {"type": "teammate", "email": "ada@example.com"},
+            },
+            email="ada@example.com",
+            skip_notifications=False,
+        )
+    )
+
+    assert first["team_assigned_id"] == 6
+    assert second["team_assigned_id"] is None
+    assert third == customer_ticket
+    assert len(route.calls) == 3
+    requests = [call.request for call in route.calls]
+    assert all(request.method == "POST" and str(request.url) == url for request in requests)
+    assert all(request.headers["authorization"] == "Bearer tok" for request in requests)
+    _expect_json(requests[0], internal)
+    assert "team_assigned_id" not in json.loads(requests[0].content)
+    _expect_json(requests[1], explicit_null)
+    assert json.loads(requests[1].content)["team_assigned_id"] is None
+    _expect_json(requests[2], teammate_message)
+
+
+@pytest.mark.operation("tickets.create")
+@pytest.mark.operation("tickets.update")
+def test_ticket_writes_merge_attributes_map_from_keyword_and_reject_bad_attrs_before_io(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    create_url = "https://api.getgist.com/tickets"
+    update_url = "https://api.getgist.com/tickets/7"
+    create_route = respx_mock.post(create_url).mock(
+        return_value=httpx.Response(201, json={"ticket": {"id": 7}})
+    )
+    update_route = respx_mock.patch(update_url).mock(
+        return_value=httpx.Response(200, json={"ticket": {"id": 7}})
+    )
+    create_attrs = {"from": {"type": "contact"}, "from_": "literal", "title": "Refund"}
+    create_snapshot = copy.deepcopy(create_attrs)
+    update_attrs = {"title": "Old", "from_": "literal"}
+    update_snapshot = copy.deepcopy(update_attrs)
+
+    assert run(tickets.create(create_attrs, title="Override", from_={"type": "bot"})) == {"id": 7}
+    _expect_json(
+        create_route.calls[0].request,
+        {"from": {"type": "bot"}, "from_": "literal", "title": "Override"},
+    )
+    assert create_attrs == create_snapshot
+
+    assert run(
+        tickets.update(
+            7,
+            update_attrs,
+            from_={"type": "teammate", "teammate_id": 5},
+        )
+    ) == {"id": 7}
+    _expect_json(
+        update_route.calls[0].request,
+        {
+            "title": "Old",
+            "from_": "literal",
+            "from": {"type": "teammate", "teammate_id": 5},
+        },
+    )
+    assert update_attrs == update_snapshot
+
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(tickets.create("bad"))  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(tickets.update(7, "bad"))  # type: ignore[arg-type]
+    assert len(create_route.calls) == 1
+    assert len(update_route.calls) == 1
+
+
+@pytest.mark.operation("tickets.update")
+def test_tickets_update_rejects_invalid_ids_before_io(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    for value in (None, "", "   "):
+        with pytest.raises(ValueError, match="^id is required$"):
+            run(tickets.update(value, title="Changed"))
+    for value in (".", ".."):
+        with pytest.raises(ValueError, match="^id is invalid$"):
+            run(tickets.update(value, title="Changed"))
+    with pytest.raises(TypeError, match="^id must be a string or integer$"):
+        run(tickets.update(True, title="Changed"))
+
+    assert len(respx_mock.calls) == 0
+
+
+@pytest.mark.operation("tickets.create")
+@pytest.mark.operation("tickets.update")
+def test_ticket_writes_map_validation_and_scope_denial(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="sk-gist-read-only")
+    create_url = "https://api.getgist.com/tickets"
+    update_url = "https://api.getgist.com/tickets/7"
+    validation_error = {
+        "code": "not_valid",
+        "field": "title",
+        "value": None,
+        "message": "Enter a title.",
+    }
+    forbidden = [{"code": "action_forbidden", "message": "Forbidden"}]
+    create_route = respx_mock.post(create_url).mock(
+        side_effect=[
+            httpx.Response(422, json={"errors": [validation_error]}),
+            httpx.Response(403, json={"errors": forbidden}),
+        ]
+    )
+    update_route = respx_mock.patch(update_url).mock(
+        side_effect=[
+            httpx.Response(422, json={"errors": [validation_error]}),
+            httpx.Response(403, json={"errors": forbidden}),
+        ]
+    )
+
+    with pytest.raises(UnprocessableEntityError) as create_invalid:
+        run(client.tickets.create(ticket_type_id=9, title="", contact={"id": 42}))
+    assert create_invalid.value.status == 422
+    assert create_invalid.value.code == "not_valid"
+    assert create_invalid.value.message == "Enter a title."
+    assert create_invalid.value.errors == [validation_error]
+
+    with pytest.raises(PermissionError) as create_denied:
+        run(client.tickets.create(ticket_type_id=9, title="Denied", contact={"id": 42}))
+    assert create_denied.value.status == 403
+    assert create_denied.value.code == "action_forbidden"
+    assert create_denied.value.message == "Forbidden"
+
+    with pytest.raises(UnprocessableEntityError) as update_invalid:
+        run(client.tickets.update(7, title=""))
+    assert update_invalid.value.status == 422
+    assert update_invalid.value.message == "Enter a title."
+
+    with pytest.raises(PermissionError) as update_denied:
+        run(client.tickets.update(7, title="Denied"))
+    assert update_denied.value.status == 403
+    assert update_denied.value.code == "action_forbidden"
+    assert update_denied.value.message == "Forbidden"
+
+    assert len(create_route.calls) == 2
+    assert len(update_route.calls) == 2
+    requests = [call.request for call in (*create_route.calls, *update_route.calls)]
+    assert all(
+        request.headers["authorization"] == "Bearer sk-gist-read-only" for request in requests
+    )
+    _expect_json(
+        create_route.calls[0].request,
+        {"ticket_type_id": 9, "title": "", "contact": {"id": 42}},
+    )
+    _expect_json(
+        create_route.calls[1].request,
+        {"ticket_type_id": 9, "title": "Denied", "contact": {"id": 42}},
+    )
+    _expect_json(update_route.calls[0].request, {"title": ""})
+    _expect_json(update_route.calls[1].request, {"title": "Denied"})
+
+
+@pytest.mark.operation("tickets.create")
+@pytest.mark.operation("tickets.update")
+def test_ticket_writes_never_retry_lost_response_or_503_with_retries_enabled(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="tok", max_retries=2)
+    create_url = "https://api.getgist.com/tickets"
+    create_timeout = httpx.ReadTimeout("timed out")
+    update_timeout = httpx.ReadTimeout("timed out")
+
+    def create_response(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["title"] == "Lost":
+            raise create_timeout
+        return httpx.Response(503, json={"status": "error", "errors": "Unavailable"})
+
+    create_route = respx_mock.post(create_url).mock(side_effect=create_response)
+    lost_update_route = respx_mock.patch("https://api.getgist.com/tickets/8").mock(
+        side_effect=update_timeout
+    )
+    unavailable_update_route = respx_mock.patch("https://api.getgist.com/tickets/9").mock(
+        return_value=httpx.Response(503, json={"status": "error", "errors": "Unavailable"})
+    )
+
+    with pytest.raises(ConnectionError) as create_lost:
+        run(client.tickets.create(ticket_type_id=9, title="Lost", contact={"id": 42}))
+    assert create_lost.value.cause is create_timeout
+    assert str(create_lost.value) == "read timeout: timed out"
+
+    with pytest.raises(ServerError) as create_unavailable:
+        run(client.tickets.create(ticket_type_id=9, title="Unavailable", contact={"id": 42}))
+    assert create_unavailable.value.status == 503
+    assert create_unavailable.value.message == "Unavailable"
+
+    with pytest.raises(ConnectionError) as update_lost:
+        run(client.tickets.update(8, title="Lost"))
+    assert update_lost.value.cause is update_timeout
+
+    with pytest.raises(ServerError) as update_unavailable:
+        run(client.tickets.update(9, title="Unavailable"))
+    assert update_unavailable.value.status == 503
+    assert update_unavailable.value.message == "Unavailable"
+
+    assert len(create_route.calls) == 2
+    assert len(lost_update_route.calls) == 1
+    assert len(unavailable_update_route.calls) == 1
+    _expect_json(
+        create_route.calls[0].request,
+        {"ticket_type_id": 9, "title": "Lost", "contact": {"id": 42}},
+    )
+    _expect_json(
+        create_route.calls[1].request,
+        {"ticket_type_id": 9, "title": "Unavailable", "contact": {"id": 42}},
+    )
+    _expect_json(lost_update_route.calls[0].request, {"title": "Lost"})
+    _expect_json(unavailable_update_route.calls[0].request, {"title": "Unavailable"})
+
+
+@pytest.mark.case("RES-345")
+@pytest.mark.operation("tickets.update")
+def test_tickets_update_patches_ticket_attributes_and_unwraps_ticket_envelope(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/7"
+    updated = {
+        **TICKET,
+        "title": "Recount",
+        "description": None,
+        "company_id": 12,
+        "ticket_state_id": 3,
+    }
+    payload = {
+        "title": "Recount",
+        "description": None,
+        "company_id": 12,
+        "ticket_state_id": 3,
+        "ticket_type_id": 9,
+        "from": {"type": "bot"},
+    }
+    route = respx_mock.patch(url).mock(return_value=httpx.Response(200, json={"ticket": updated}))
+
+    result = run(
+        tickets.update(
+            7,
+            title="Recount",
+            description=None,
+            company_id=12,
+            ticket_state_id=3,
+            ticket_type_id=9,
+            from_={"type": "bot"},
+        )
+    )
+
+    assert result == updated
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "PATCH"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+
+
+@pytest.mark.case("RES-346")
+@pytest.mark.operation("tickets.update")
+def test_tickets_update_preserves_false_skip_notifications_and_custom_fields_without_overrides(
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/7"
+    updated = {**TICKET, "title": "Recount"}
+    fields = {"14": "Billing", "15": None, "16": 3, "17": False}
+    snapshot = copy.deepcopy(fields)
+    payload = {
+        "title": "Recount",
+        "fields": {"14": "Billing", "15": None, "16": 3, "17": False},
+        "skip_notifications": False,
+        "from": {"type": "teammate", "teammate_id": 5},
+    }
+    route = respx_mock.patch(url).mock(return_value=httpx.Response(200, json={"ticket": updated}))
+
+    result = run(
+        tickets.update(
+            7,
+            title="Recount",
+            fields=fields,
+            skip_notifications=False,
+            from_={"type": "teammate", "teammate_id": 5},
+        )
+    )
+
+    assert result == updated
+    assert fields == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "PATCH"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, payload)
+    body = json.loads(request.content)
+    assert body["skip_notifications"] is False
+    assert body["fields"]["15"] is None
+    assert body["fields"]["17"] is False
+    for forbidden_key in (
+        "contact",
+        "message",
+        "conversation_id",
+        "team_assigned_id",
+        "teammate_assigned_id",
+    ):
+        assert forbidden_key not in body
