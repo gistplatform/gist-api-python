@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from ._validation import DEFAULT_BASE_URL
+from .resources.article_redirects import ArticleRedirects, AsyncArticleRedirects
 from .resources.articles import Articles, AsyncArticles
 from .resources.assets import Assets, AsyncAssets
 from .resources.campaigns import AsyncCampaigns, Campaigns
@@ -60,6 +61,7 @@ class Client:
         self.news_items = NewsItems(self._transport)
         self.news_centers = NewsCenters(self._transport)
         self.collections = Collections(self._transport)
+        self.article_redirects = ArticleRedirects(self._transport)
         self.assets = Assets(self._transport)
         self.articles = Articles(self._transport)
         self.conversations = Conversations(self._transport)
@@ -134,6 +136,7 @@ class AsyncClient:
         self.news_items = AsyncNewsItems(self._transport)
         self.news_centers = AsyncNewsCenters(self._transport)
         self.collections = AsyncCollections(self._transport)
+        self.article_redirects = AsyncArticleRedirects(self._transport)
         self.assets = AsyncAssets(self._transport)
         self.articles = AsyncArticles(self._transport)
         self.conversations = AsyncConversations(self._transport)

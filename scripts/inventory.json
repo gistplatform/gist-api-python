@@ -129,7 +129,12 @@
     "ecommerce.categories.create",
     "ecommerce.categories.update",
     "ecommerce.carts.create",
-    "ecommerce.carts.delete"
+    "ecommerce.carts.delete",
+    "article_redirects.list",
+    "article_redirects.find",
+    "article_redirects.create",
+    "article_redirects.update",
+    "article_redirects.delete"
   ],
   "cases": [
     "CORE-001",
@@ -573,6 +578,16 @@
     "RES-307",
     "RES-308",
     "RES-309",
-    "RES-310"
+    "RES-310",
+    "RES-311",
+    "RES-312",
+    "RES-313",
+    "RES-314",
+    "RES-315",
+    "RES-316",
+    "RES-317",
+    "RES-318",
+    "RES-319",
+    "RES-320"
   ]
 }

@@ -38,6 +38,7 @@ REQUIRED_HEADINGS = (
     "Pipelines and stages",
     "Deals",
     "Articles and collections",
+    "Article redirects",
     "Assets",
     "News",
     "Ecommerce",
@@ -168,6 +169,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "scripts/release.py",
         "uv build",
         "OIDC",
+        "article_redirects.delete",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -180,6 +182,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "collections.update",
         "articles.list",
         "articles.search",
+        "article redirects",
         "#111",
         "#97",
     ):

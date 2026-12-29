@@ -173,6 +173,7 @@ def test_extended_resources_built_once(client, mode):
         "deals",
         "articles",
         "collections",
+        "article_redirects",
         "assets",
         "news_centers",
         "news_items",
