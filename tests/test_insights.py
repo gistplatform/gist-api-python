@@ -483,6 +483,414 @@ def test_insights_update_preserves_explicit_null_idea_and_source_url(
     assert all(call.request.method != "GET" for call in respx_mock.calls)
 
 
+@pytest.mark.case("RES-397")
+@pytest.mark.operation("insights.extract")
+def test_insights_extract_submits_confirmed_ordered_transcript_and_unwraps_queued_extraction(
+    run: Callable[[Any], Any],
+    insights: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/insights/extractions"
+    attrs = {
+        "request_id": "interview-42",
+        "confirm": True,
+        "messages": [
+            {"from": "teammate", "text": "We export every Friday."},
+            {"from": "customer", "text": "Need a calendar for me@example.org"},
+            {"from": "assistant", "text": "I can share a sample."},
+        ],
+    }
+    snapshot = copy.deepcopy(attrs)
+    queued = {"status": "queued"}
+    route = respx_mock.post(url).mock(return_value=httpx.Response(200, json={"extraction": queued}))
+
+    result = run(insights.extract(attrs))
+
+    assert result == queued
+    assert attrs == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert "?" not in str(request.url)
+    assert request.headers["authorization"] == "Bearer tok"
+    _expect_json(request, attrs)
+    payload = json.loads(request.content)
+    assert list(payload) == ["request_id", "confirm", "messages"]
+    assert payload["request_id"] == "interview-42"
+    assert payload["confirm"] is True
+    assert [
+        (index, message["from"], message["text"])
+        for index, message in enumerate(payload["messages"])
+    ] == [
+        (0, "teammate", "We export every Friday."),
+        (1, "customer", "Need a calendar for me@example.org"),
+        (2, "assistant", "I can share a sample."),
+    ]
+    assert len(respx_mock.calls) == 1
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-398")
+@pytest.mark.operation("insights.extract")
+def test_insights_extract_keeps_confirmation_and_id_explicit_and_surfaces_errors_without_leaks(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/insights/extractions"
+    pauses: list[float] = []
+    client = make_client(access_token="tok")
+    insights = client.insights
+    retrying = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    readonly = make_client(access_token="sk-gist-read-only")
+    marker = "Need a calendar for me@example.org"
+    messages = [
+        {"from": "teammate", "text": "We export every Friday."},
+        {"from": "customer", "text": marker},
+    ]
+    original_messages = copy.deepcopy(messages)
+    missing_confirm = {"request_id": "interview-43", "messages": messages}
+    false_confirm = {"request_id": "interview-44", "confirm": False, "messages": messages}
+    no_request_id = {"confirm": True, "messages": messages}
+    valid_attrs = {"request_id": "interview-45", "confirm": True, "messages": messages}
+    conflict_attrs = {
+        "request_id": "interview-45",
+        "confirm": True,
+        "messages": [{"from": "customer", "text": "Other transcript"}],
+    }
+    retry_attrs = {"request_id": "retry-1", "confirm": True, "messages": messages}
+    failed_attrs = {"request_id": "fail-1", "confirm": True, "messages": messages}
+    timeout_attrs = {"request_id": "timeout-1", "confirm": True, "messages": messages}
+    payloads = (
+        missing_confirm,
+        false_confirm,
+        no_request_id,
+        valid_attrs,
+        conflict_attrs,
+        retry_attrs,
+        failed_attrs,
+        timeout_attrs,
+    )
+    snapshots = [copy.deepcopy(payload) for payload in payloads]
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    readonly_error = {
+        "errors": [{"code": "action_forbidden", "message": "This API key is read only"}]
+    }
+    conflict = {
+        "errors": [
+            {
+                "code": "not_unique",
+                "field": "request_id",
+                "value": None,
+                "message": "Request already used",
+            }
+        ]
+    }
+    unavailable = {"status": "error", "errors": "Unavailable"}
+    completed = {"status": "completed", "candidates": [{"quote": "Need a calendar"}]}
+    timeout = httpx.ReadTimeout("timed out")
+    retry_calls: list[int] = []
+
+    def encoded(payload: dict[str, Any]) -> bytes:
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+
+    invalid_bodies = {encoded(missing_confirm), encoded(false_confirm), encoded(no_request_id)}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.headers["authorization"] == "Bearer sk-gist-read-only":
+            assert request.content == encoded(valid_attrs)
+            return httpx.Response(403, json=readonly_error)
+        body = request.content
+        if body in invalid_bodies:
+            return httpx.Response(422, json=invalid)
+        if body == encoded(conflict_attrs):
+            return httpx.Response(409, json=conflict)
+        if body == encoded(retry_attrs):
+            retry_calls.append(1)
+            if len(retry_calls) == 1:
+                return httpx.Response(429, json={"message": "Too many requests"})
+            return httpx.Response(200, json={"extraction": completed})
+        if body == encoded(failed_attrs):
+            return httpx.Response(503, json=unavailable)
+        if body == encoded(timeout_attrs):
+            raise timeout
+        raise AssertionError("unexpected request body")
+
+    route = respx_mock.post(url).mock(side_effect=handle)
+
+    def assert_diagnostics(error: BaseException, token: str) -> None:
+        for text in (str(error), repr(error), getattr(error, "body", None) or ""):
+            assert marker not in text
+            assert token not in text
+
+    for payload in (missing_confirm, false_confirm, no_request_id):
+        with pytest.raises(UnprocessableEntityError) as exc_info:
+            run(insights.extract(payload))
+        error = exc_info.value
+        assert error.status == 422
+        assert error.code == "invalid_record"
+        assert error.message == "Invalid Feedback parameters"
+        assert_diagnostics(error, "tok")
+    with pytest.raises(PermissionError) as readonly_info:
+        run(readonly.insights.extract(valid_attrs))
+    assert readonly_info.value.status == 403
+    assert readonly_info.value.code == "action_forbidden"
+    assert readonly_info.value.message == "This API key is read only"
+    assert_diagnostics(readonly_info.value, "sk-gist-read-only")
+    with pytest.raises(ApiError) as conflict_info:
+        run(retrying.insights.extract(conflict_attrs))
+    conflict_error = conflict_info.value
+    assert type(conflict_error) is ApiError
+    assert conflict_error.status == 409
+    assert conflict_error.code == "not_unique"
+    assert conflict_error.errors == conflict["errors"]
+    assert conflict_error.message == "Request already used"
+    assert_diagnostics(conflict_error, "tok")
+    assert run(retrying.insights.extract(retry_attrs)) == completed
+    with pytest.raises(ServerError) as failed_info:
+        run(retrying.insights.extract(failed_attrs))
+    assert failed_info.value.status == 503
+    assert failed_info.value.message == "Unavailable"
+    assert_diagnostics(failed_info.value, "tok")
+    with pytest.raises(ConnectionError) as timeout_info:
+        run(retrying.insights.extract(timeout_attrs))
+    assert timeout_info.value.cause is timeout
+    assert_diagnostics(timeout_info.value, "tok")
+    assert messages == original_messages
+    for payload, snapshot in zip(payloads, snapshots, strict=True):
+        assert payload == snapshot
+    for text in (repr(client), repr(insights), repr(readonly), repr(readonly.insights)):
+        assert "tok" not in text
+        assert "sk-gist-read-only" not in text
+    assert len(route.calls) == 9
+    expected_payloads = (
+        (missing_confirm, "tok"),
+        (false_confirm, "tok"),
+        (no_request_id, "tok"),
+        (valid_attrs, "sk-gist-read-only"),
+        (conflict_attrs, "tok"),
+        (retry_attrs, "tok"),
+        (retry_attrs, "tok"),
+        (failed_attrs, "tok"),
+        (timeout_attrs, "tok"),
+    )
+    for call, (payload, token) in zip(route.calls, expected_payloads, strict=True):
+        request = call.request
+        assert request.method == "POST"
+        assert str(request.url) == url
+        assert "?" not in str(request.url)
+        assert request.headers["authorization"] == f"Bearer {token}"
+        _expect_json(request, payload)
+    assert len(pauses) == 1
+    assert pauses[0] > 0
+    assert len(respx_mock.calls) == 9
+    assert all(call.request.method != "GET" for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-399")
+@pytest.mark.operation("insights.extraction")
+def test_insights_extraction_fetches_an_extraction_by_opaque_request_id_in_any_state(
+    run: Callable[[Any], Any],
+    insights: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    base = "https://api.getgist.com"
+    opaque_id = "interview/42 +@.v1"
+    opaque_url = f"{base}/insights/extractions/interview%2F42%20%2B%40%2Ev1"
+    completed_url = f"{base}/insights/extractions/interview-42"
+    failed_url = f"{base}/insights/extractions/failed-42"
+    running = {"status": "running", "candidates": []}
+    completed = {
+        "status": "completed",
+        "candidates": [{"quote": "Need a calendar", "from": "customer"}],
+    }
+    failed = {"status": "failed", "error": "outcome_unknown"}
+    opaque_route = respx_mock.get(opaque_url).mock(
+        return_value=httpx.Response(200, json={"extraction": running})
+    )
+    completed_route = respx_mock.get(completed_url).mock(
+        return_value=httpx.Response(200, json={"extraction": completed})
+    )
+    failed_route = respx_mock.get(failed_url).mock(
+        return_value=httpx.Response(200, json={"extraction": failed})
+    )
+
+    results = [
+        run(insights.extraction(opaque_id)),
+        run(insights.extraction("interview-42")),
+        run(insights.extraction("failed-42")),
+    ]
+
+    assert results == [running, completed, failed]
+    for route, url in (
+        (opaque_route, opaque_url),
+        (completed_route, completed_url),
+        (failed_route, failed_url),
+    ):
+        assert len(route.calls) == 1
+        request = route.calls[0].request
+        assert request.method == "GET"
+        assert str(request.url) == url
+        assert request.headers["authorization"] == "Bearer tok"
+        assert request.content == b""
+        assert "content-type" not in request.headers
+    assert (
+        opaque_route.calls[0].request.url.raw_path
+        == b"/insights/extractions/interview%2F42%20%2B%40%2Ev1"
+    )
+    assert len(respx_mock.calls) == 3
+    assert all(call.request.method != "POST" for call in respx_mock.calls)
+    assert all("?" not in str(call.request.url) for call in respx_mock.calls)
+
+
+@pytest.mark.case("RES-400")
+@pytest.mark.operation("insights.extraction")
+def test_insights_extraction_scopes_key_and_surfaces_permission_missing_validation_and_retry(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    base = "https://api.getgist.com"
+    pauses: list[float] = []
+    client = make_client(access_token="tok")
+    retrying = make_client(
+        access_token="tok",
+        max_retries=2,
+        pause=_pause_callback(mode, pauses),
+        uniform=lambda _low, _high: 0.0,
+    )
+    readonly = make_client(access_token="sk-gist-read-only")
+    other = make_client(access_token="other-full-key")
+    oauth = make_client(access_token="oauth-no-extraction")
+    completed = {"status": "completed", "candidates": [{"quote": "Need a calendar"}]}
+    queued = {"status": "queued"}
+    shared_url = f"{base}/insights/extractions/shared-42"
+    invalid_url = f"{base}/insights/extractions/bad%2Eid"
+    oauth_url = f"{base}/insights/extractions/oauth-42"
+    retry_url = f"{base}/insights/extractions/retry-42"
+    forbidden = {"errors": [{"code": "action_forbidden", "message": "Feedback access denied"}]}
+    missing = {
+        "errors": [
+            {
+                "code": "not_found",
+                "field": None,
+                "value": None,
+                "message": "Couldn't find InsightExtraction",
+            }
+        ]
+    }
+    invalid = {"errors": [{"code": "invalid_record", "message": "Invalid Feedback parameters"}]}
+    unavailable = {"status": "error", "errors": "Unavailable"}
+    authentication = {
+        "errors": [{"code": "authentication_failed", "message": "Invalid access token"}]
+    }
+    shared_tokens: list[str] = []
+
+    def handle_shared(request: httpx.Request) -> httpx.Response:
+        authorization = request.headers["authorization"]
+        shared_tokens.append(authorization)
+        if authorization == "Bearer tok":
+            return httpx.Response(200, json={"extraction": completed})
+        if authorization == "Bearer sk-gist-read-only":
+            return httpx.Response(403, json=forbidden)
+        assert authorization == "Bearer other-full-key"
+        return httpx.Response(404, json=missing)
+
+    shared_route = respx_mock.get(shared_url).mock(side_effect=handle_shared)
+    invalid_route = respx_mock.get(invalid_url).mock(return_value=httpx.Response(422, json=invalid))
+    oauth_route = respx_mock.get(oauth_url).mock(
+        return_value=httpx.Response(401, json=authentication)
+    )
+    retry_route = respx_mock.get(retry_url).mock(
+        side_effect=[
+            httpx.Response(503, json=unavailable),
+            httpx.Response(200, json={"extraction": queued}),
+        ]
+    )
+
+    assert run(client.insights.extraction("shared-42")) == completed
+    with pytest.raises(PermissionError) as readonly_info:
+        run(readonly.insights.extraction("shared-42"))
+    assert readonly_info.value.status == 403
+    assert readonly_info.value.code == "action_forbidden"
+    assert readonly_info.value.message == "Feedback access denied"
+    assert "sk-gist-read-only" not in str(readonly_info.value)
+    with pytest.raises(NotFoundError) as missing_info:
+        run(other.insights.extraction("shared-42"))
+    assert missing_info.value.status == 404
+    assert missing_info.value.code == "not_found"
+    assert missing_info.value.message == "Couldn't find InsightExtraction"
+    assert "other-full-key" not in str(missing_info.value)
+    with pytest.raises(UnprocessableEntityError) as invalid_info:
+        run(client.insights.extraction("bad.id"))
+    assert invalid_info.value.status == 422
+    assert invalid_info.value.code == "invalid_record"
+    assert invalid_info.value.message == "Invalid Feedback parameters"
+    with pytest.raises(AuthenticationError) as oauth_info:
+        run(oauth.insights.extraction("oauth-42"))
+    assert oauth_info.value.status == 401
+    assert oauth_info.value.code == "authentication_failed"
+    assert oauth_info.value.message == "Invalid access token"
+    assert "oauth-no-extraction" not in str(oauth_info.value)
+    assert run(retrying.insights.extraction("retry-42")) == queued
+    for text in (
+        repr(client),
+        repr(retrying),
+        repr(readonly),
+        repr(other),
+        repr(oauth),
+        repr(client.insights),
+    ):
+        assert "tok" not in text
+        assert "sk-gist-read-only" not in text
+        assert "other-full-key" not in text
+        assert "oauth-no-extraction" not in text
+    assert shared_tokens == ["Bearer tok", "Bearer sk-gist-read-only", "Bearer other-full-key"]
+    assert len(shared_route.calls) == 3
+    assert len(invalid_route.calls) == 1
+    assert len(oauth_route.calls) == 1
+    assert len(retry_route.calls) == 2
+    for call in shared_route.calls:
+        request = call.request
+        assert request.method == "GET"
+        assert str(request.url) == shared_url
+        assert request.content == b""
+        assert "content-type" not in request.headers
+        assert "?" not in str(request.url)
+    invalid_request = invalid_route.calls[0].request
+    assert invalid_request.method == "GET"
+    assert invalid_request.url.raw_path == b"/insights/extractions/bad%2Eid"
+    assert str(invalid_request.url) == invalid_url
+    assert invalid_request.headers["authorization"] == "Bearer tok"
+    assert invalid_request.content == b""
+    assert "content-type" not in invalid_request.headers
+    oauth_request = oauth_route.calls[0].request
+    assert oauth_request.method == "GET"
+    assert str(oauth_request.url) == oauth_url
+    assert oauth_request.headers["authorization"] == "Bearer oauth-no-extraction"
+    assert oauth_request.content == b""
+    assert "content-type" not in oauth_request.headers
+    for call in retry_route.calls:
+        request = call.request
+        assert request.method == "GET"
+        assert str(request.url) == retry_url
+        assert request.headers["authorization"] == "Bearer tok"
+        assert request.content == b""
+        assert "content-type" not in request.headers
+    assert len(pauses) == 1
+    assert pauses[0] > 0
+    assert len(respx_mock.calls) == 7
+    assert all(call.request.method != "POST" for call in respx_mock.calls)
+
+
 @pytest.mark.operation("insights.list")
 def test_insights_resource_is_built_once_without_leaking_credentials(
     mode: str,
@@ -501,6 +909,8 @@ def test_insights_resource_is_built_once_without_leaking_credentials(
 @pytest.mark.operation("insights.find")
 @pytest.mark.operation("insights.create")
 @pytest.mark.operation("insights.update")
+@pytest.mark.operation("insights.extract")
+@pytest.mark.operation("insights.extraction")
 def test_insights_rejects_invalid_ids_and_non_mapping_attrs_before_io(
     run: Callable[[Any], Any],
     insights: Any,
@@ -516,21 +926,31 @@ def test_insights_rejects_invalid_ids_and_non_mapping_attrs_before_io(
         for call in id_calls(value):
             with pytest.raises(ValueError, match="^id is required$"):
                 run(call())
+        with pytest.raises(ValueError, match="^request_id is required$"):
+            run(insights.extraction(value))
     for value in (".", ".."):
         for call in id_calls(value):
             with pytest.raises(ValueError, match="^id is invalid$"):
                 run(call())
+        with pytest.raises(ValueError, match="^request_id is invalid$"):
+            run(insights.extraction(value))
     for value in (True, 1.5, []):
         for call in id_calls(value):
             with pytest.raises(TypeError, match="^id must be a string or integer$"):
                 run(call())
+        with pytest.raises(TypeError, match="^request_id must be a string or integer$"):
+            run(insights.extraction(value))
     with pytest.raises(ValueError, match="^id is invalid$"):
         run(insights.update(".", "bad"))
+    with pytest.raises(TypeError):
+        run(insights.extraction(request_id="interview-42"))
     for bad in ("bad", ["bad"], 42):
         with pytest.raises(TypeError, match="^attributes must be a mapping$"):
             run(insights.create(bad))
         with pytest.raises(TypeError, match="^attributes must be a mapping$"):
             run(insights.update(42, bad))
+        with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+            run(insights.extract(bad))
     assert len(respx_mock.calls) == 0
 
 

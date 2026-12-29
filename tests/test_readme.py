@@ -311,6 +311,9 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "insights.find",
         "insights.create",
         "insights.update",
+        "insights.extract",
+        "insights.extraction",
+        "same full key",
         "read_insights",
         "write_insights",
         "Request already used",
@@ -342,7 +345,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "skip_notifications=False",
         "archived=True",
         "update_both=False",
-        "173 operations and 528 contract cases",
+        "175 operations and 532 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -1181,6 +1184,11 @@ def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
         "source_url": None,
     }
     cleared = {**README_INSIGHT, "idea_id": None, "source_url": None}
+    queued = {"status": "queued"}
+    completed_extraction = {
+        "status": "completed",
+        "candidates": [{"quote": "Need a calendar", "from": "customer"}],
+    }
     conflict = {
         "errors": [
             {
@@ -1226,6 +1234,12 @@ def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
                 httpx.Response(200, json={"insight": cleared}),
             ]
         )
+        extract_route = mock.post("https://api.getgist.com/insights/extractions").mock(
+            return_value=httpx.Response(200, json={"extraction": queued})
+        )
+        extraction_route = mock.get(
+            "https://api.getgist.com/insights/extractions/interview-42"
+        ).mock(return_value=httpx.Response(200, json={"extraction": completed_extraction}))
         output = run_example(block)
 
     assert output.splitlines() == [
@@ -1237,6 +1251,8 @@ def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
         "updated: struggled None",
         "cleared: None None",
         "conflict: not_unique",
+        "transcript: queued",
+        "extraction: completed 1",
     ]
     assert TOKEN not in output
     assert list_route.call_count == 1
@@ -1315,6 +1331,29 @@ def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
         b'{"kind":"struggled","quote":"Export selected rows","source_url":null}'
     )
     assert patch_route.calls[1].request.content == b'{"idea_id":null,"source_url":null}'
+    assert extract_route.call_count == 1
+    extract_request = extract_route.calls[0].request
+    assert extract_request.method == "POST"
+    assert extract_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert extract_request.headers["content-type"] == "application/json"
+    assert str(extract_request.url) == "https://api.getgist.com/insights/extractions"
+    assert json.loads(extract_request.content) == {
+        "request_id": "interview-42",
+        "confirm": True,
+        "messages": [
+            {"from": "teammate", "text": "We export every Friday."},
+            {"from": "customer", "text": "Need a calendar for me@example.org"},
+        ],
+    }
+    assert extraction_route.call_count == 1
+    extraction_request = extraction_route.calls[0].request
+    assert extraction_request.method == "GET"
+    assert extraction_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert str(extraction_request.url) == (
+        "https://api.getgist.com/insights/extractions/interview-42"
+    )
+    assert extraction_request.content == b""
+    assert "content-type" not in extraction_request.headers
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

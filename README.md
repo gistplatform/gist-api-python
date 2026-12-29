@@ -82,7 +82,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment, status, link/unlink, share and delete; customer `tickets.create` also needs `write_conversations`) |
 | `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
 | `idea_issues` | Yes, with `read_ideas` for `list`/`search`, `write_ideas` for `create`/`refresh`/`unlink`, `publish_feedback` for `update` and controlling sync links; `status_event` requires a token issued to the linked provider application's Gist OAuth grant. Read-only keys may list and search |
-| `insights` | Yes, with `read_insights` for `list`/`find` and `write_insights` for `create`/`update`. Read-only keys may read |
+| `insights` | Yes, with `read_insights` for `list`/`find` and `write_insights` for `create`/`update`; `extract` and `extraction` are API-key only with a full workspace key. Read-only keys may read `list`/`find` |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -1351,6 +1351,8 @@ Capture external evidence with `origin="external"` plus `kind`, `quote`, `said_a
 
 `insights.list` and `insights.find` require OAuth scope `read_insights` or a workspace API key (read-only keys may read); `insights.create` and `insights.update` require `write_insights` or a full workspace API key (read-only keys get `PermissionError`, `403`). Missing credentials return `AuthenticationError` (`401`); hidden or unavailable workspaces and missing, foreign or dismissed insights return `NotFoundError` (`404`); validation failures return `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`); scope and permission denials return `PermissionError` (`403`). GET list and find follow the GET retry rules; writes are never replayed after an uncertain delivery, read timeout, reset or `5xx`, while `429` and pre-connection retries apply. Invalid IDs and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
 
+`insights.extract(attrs)` posts a JSON transcript to `/insights/extractions` and unwraps the `extraction` object in any state (`queued`, `running`, `completed` or `failed`); `insights.extraction(request_id)` fetches it by the same opaque `request_id`. Both require a full workspace API key for the same workspace, never an OAuth token or read-only key. Only the same full key can retrieve the result: another full key or a missing request ID raises `NotFoundError` (`404`). `extract` accepts a dictionary and/or keyword arguments (keywords win), preserves caller-owned `request_id`, explicit `confirm=True` and ordered `messages` with `from` and `text` exactly as supplied, and performs no transcript business validation; it never infers `confirm=True`, generates an ID, polls, fetches automatically or resubmits on timeout, conflict or `5xx`. The server validates 1–500 ordered `{from, text}` messages with at least one `customer`; missing confirmation returns `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`), a reused request ID with a different payload raises plain `ApiError` (`409`, `not_unique`, field `request_id`, message `Request already used`), and read-only keys get `PermissionError` (`403`). OAuth tokens are API-key only and return `AuthenticationError` (`401`). `extraction` percent-encodes the opaque ID once as one path segment, follows GET retries and never sends a POST. Transcripts and credentials are not included in client/resource representations or error diagnostics. Invalid `request_id` values and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
+
 ### Sync insights example
 
 ```python
@@ -1434,6 +1436,22 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
             print("conflict:", error.code)
         else:
             raise
+
+    # Submit a confirmed transcript once with a caller-owned request ID.
+    # The client never adds confirmation, generates request IDs or polls.
+    transcript = client.insights.extract(
+        request_id="interview-42",
+        confirm=True,
+        messages=[
+            {"from": "teammate", "text": "We export every Friday."},
+            {"from": "customer", "text": "Need a calendar for me@example.org"},
+        ],
+    )
+    print("transcript:", transcript["status"])
+
+    # Retrieve the current extraction state explicitly with the same full key and request ID.
+    extraction = client.insights.extraction("interview-42")
+    print("extraction:", extraction["status"], len(extraction["candidates"]))
 ```
 
 ### Async insights example
@@ -1522,6 +1540,22 @@ async def main() -> None:
                 print("conflict:", error.code)
             else:
                 raise
+
+        # Submit a confirmed transcript once with a caller-owned request ID.
+        # The client never adds confirmation, generates request IDs or polls.
+        transcript = await client.insights.extract(
+            request_id="interview-42",
+            confirm=True,
+            messages=[
+                {"from": "teammate", "text": "We export every Friday."},
+                {"from": "customer", "text": "Need a calendar for me@example.org"},
+            ],
+        )
+        print("transcript:", transcript["status"])
+
+        # Retrieve the current extraction state explicitly with the same full key and request ID.
+        extraction = await client.insights.extraction("interview-42")
+        print("extraction:", extraction["status"], len(extraction["candidates"]))
 
 
 asyncio.run(main())
@@ -1802,7 +1836,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (173 operations and 528 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (175 operations and 532 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

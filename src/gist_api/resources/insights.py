@@ -45,6 +45,30 @@ class Insights(BaseResource):
             ),
         )
 
+    def extract(
+        self,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._post(
+                "/insights/extractions",
+                merge_attributes(attrs, kwargs),
+                envelope="extraction",
+            ),
+        )
+
+    def extraction(self, request_id: str | int, /) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._get(
+                path("insights", "extractions", require_id(request_id, "request_id")),
+                envelope="extraction",
+            ),
+        )
+
 
 class AsyncInsights(AsyncBaseResource):
     async def list(self, **params: Any) -> AsyncList:
@@ -80,5 +104,29 @@ class AsyncInsights(AsyncBaseResource):
                 path("insights", require_id(id)),
                 merge_attributes(attrs, kwargs),
                 envelope="insight",
+            ),
+        )
+
+    async def extract(
+        self,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._post(
+                "/insights/extractions",
+                merge_attributes(attrs, kwargs),
+                envelope="extraction",
+            ),
+        )
+
+    async def extraction(self, request_id: str | int, /) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._get(
+                path("insights", "extractions", require_id(request_id, "request_id")),
+                envelope="extraction",
             ),
         )

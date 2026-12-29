@@ -172,7 +172,9 @@
     "insights.list",
     "insights.find",
     "insights.create",
-    "insights.update"
+    "insights.update",
+    "insights.extract",
+    "insights.extraction"
   ],
   "cases": [
     "CORE-001",
@@ -702,6 +704,10 @@
     "RES-393",
     "RES-394",
     "RES-395",
-    "RES-396"
+    "RES-396",
+    "RES-397",
+    "RES-398",
+    "RES-399",
+    "RES-400"
   ]
 }

@@ -193,6 +193,8 @@ EXPECTED_OPERATIONS: tuple[str, ...] = (
     "insights.find",
     "insights.create",
     "insights.update",
+    "insights.extract",
+    "insights.extraction",
 )
 OPERATION_COUNT = len(EXPECTED_OPERATIONS)
 _EXPECTED_CORE_CASES = tuple(f"CORE-{index:03d}" for index in range(1, 133))
@@ -306,6 +308,12 @@ _EXPECTED_INSIGHTS_CASES = (
     "RES-395",
     "RES-396",
 )
+_EXPECTED_INSIGHT_EXTRACTION_CASES = (
+    "RES-397",
+    "RES-398",
+    "RES-399",
+    "RES-400",
+)
 EXPECTED_CASES = (
     _EXPECTED_CORE_CASES
     + _EXPECTED_BASE_RESOURCE_CASES
@@ -320,6 +328,7 @@ EXPECTED_CASES = (
     + _EXPECTED_IDEA_ISSUES_CASES
     + _EXPECTED_ISSUE_SYNC_CASES
     + _EXPECTED_INSIGHTS_CASES
+    + _EXPECTED_INSIGHT_EXTRACTION_CASES
 )
 CASE_PATTERN = re.compile(r"(?:CORE|RES)-\d{3}")
 _CLIENT_NON_OPERATIONS = frozenset({"DEFAULT_BASE_URL", "base_url", "close", "aclose"})

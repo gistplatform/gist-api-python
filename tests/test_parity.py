@@ -97,12 +97,12 @@ def test_real_inventory_is_complete_and_unique() -> None:
     assert list(inventory.cases) == cases
     assert operations == list(parity.EXPECTED_OPERATIONS)
     assert cases == list(parity.EXPECTED_CASES)
-    assert len(operations) == 173
-    assert len(set(operations)) == 173
-    assert len(cases) == 528
-    assert len(set(cases)) == 528
+    assert len(operations) == 175
+    assert len(set(operations)) == 175
+    assert len(cases) == 532
+    assert len(set(cases)) == 532
     expected_cases = [f"CORE-{index:03d}" for index in range(1, 133)]
-    expected_cases += [f"RES-{index:03d}" for index in range(1, 397)]
+    expected_cases += [f"RES-{index:03d}" for index in range(1, 401)]
     assert set(cases) == set(expected_cases)
     assert {
         "client.token_info",
@@ -153,6 +153,8 @@ def test_real_inventory_is_complete_and_unique() -> None:
         "insights.find",
         "insights.create",
         "insights.update",
+        "insights.extract",
+        "insights.extraction",
     } <= set(operations)
 
 
@@ -169,8 +171,8 @@ def test_cli_standalone_real_inventory() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     output = result.stdout
     assert "PARITY OK" in output
-    assert "operations=173/173 sync, 173/173 async" in output
-    assert "cases=528/528 sync, 528/528 async" in output
+    assert "operations=175/175 sync, 175/175 async" in output
+    assert "cases=532/532 sync, 532/532 async" in output
     assert (
         "client.token_info | sync=gist_api.client.Client.token_info | "
         "async=gist_api.client.AsyncClient.token_info |"
@@ -413,6 +415,14 @@ def test_cli_standalone_real_inventory() -> None:
         "async=gist_api.resources.insights.AsyncInsights.update |"
     ) in output
     assert (
+        "insights.extract | sync=gist_api.resources.insights.Insights.extract | "
+        "async=gist_api.resources.insights.AsyncInsights.extract |"
+    ) in output
+    assert (
+        "insights.extraction | sync=gist_api.resources.insights.Insights.extraction | "
+        "async=gist_api.resources.insights.AsyncInsights.extraction |"
+    ) in output
+    assert (
         "tests/test_tickets.py::"
         "test_tickets_create_posts_customer_ticket_with_contact_message_actor_and_fields[sync]"
     ) in output
@@ -559,6 +569,10 @@ def test_cli_standalone_real_inventory() -> None:
         "test_insights_create_captures_gist_zero_offsets_and_surfaces_disabled_external_and_conflicts",
         "test_insights_update_patches_external_insight_fields_and_unwraps_insight_envelope",
         "test_insights_update_preserves_explicit_null_idea_and_source_url",
+        "test_insights_extract_submits_confirmed_ordered_transcript_and_unwraps_queued_extraction",
+        "test_insights_extract_keeps_confirmation_and_id_explicit_and_surfaces_errors_without_leaks",
+        "test_insights_extraction_fetches_an_extraction_by_opaque_request_id_in_any_state",
+        "test_insights_extraction_scopes_key_and_surfaces_permission_missing_validation_and_retry",
     ):
         assert f"tests/test_insights.py::{name}[sync]" in output
         assert f"tests/test_insights.py::{name}[async]" in output
@@ -600,11 +614,11 @@ def test_duplicate_contract_entries_rejected(
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
-        ("missing_operation", "missing operations: insights.update"),
+        ("missing_operation", "missing operations: insights.extraction"),
         ("stale_operation", "unexpected operations: help_center.search"),
         ("reordered_operations", "operation order differs from expected inventory"),
-        ("missing_case", "missing cases: RES-396"),
-        ("extra_case", "unexpected cases: RES-397"),
+        ("missing_case", "missing cases: RES-400"),
+        ("extra_case", "unexpected cases: RES-401"),
         ("reordered_cases", "case order differs from expected inventory"),
     ],
 )
@@ -622,7 +636,7 @@ def test_inventory_rejects_missing_stale_or_reordered_entries(
     elif mutate == "missing_case":
         cases = cases[:-1]
     elif mutate == "extra_case":
-        cases = cases + ["RES-397"]
+        cases = cases + ["RES-401"]
     else:
         cases = [cases[1], cases[0], *cases[2:]]
     path = tmp_path / f"{mutate}.json"
@@ -1028,6 +1042,8 @@ def test_missing_async_idea_issues_binding_rejected(
         ("find", "insights.find"),
         ("create", "insights.create"),
         ("update", "insights.update"),
+        ("extract", "insights.extract"),
+        ("extraction", "insights.extraction"),
     ],
 )
 def test_missing_async_insights_binding_rejected(
