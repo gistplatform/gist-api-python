@@ -179,6 +179,7 @@ def test_extended_resources_built_once(client, mode):
         "ticket_states",
         "tickets",
         "ideas",
+        "idea_issues",
         "assets",
         "news_centers",
         "news_items",

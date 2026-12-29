@@ -182,6 +182,9 @@ EXPECTED_OPERATIONS: tuple[str, ...] = (
     "ideas.update",
     "ideas.status_preview",
     "ideas.change_status",
+    "idea_issues.list",
+    "idea_issues.search",
+    "idea_issues.create",
 )
 OPERATION_COUNT = len(EXPECTED_OPERATIONS)
 _EXPECTED_CORE_CASES = tuple(f"CORE-{index:03d}" for index in range(1, 133))
@@ -267,6 +270,14 @@ _EXPECTED_IDEAS_CASES = (
     "RES-373",
     "RES-374",
 )
+_EXPECTED_IDEA_ISSUES_CASES = (
+    "RES-375",
+    "RES-376",
+    "RES-377",
+    "RES-378",
+    "RES-379",
+    "RES-380",
+)
 EXPECTED_CASES = (
     _EXPECTED_CORE_CASES
     + _EXPECTED_BASE_RESOURCE_CASES
@@ -278,6 +289,7 @@ EXPECTED_CASES = (
     + _EXPECTED_TICKET_PRIVATE_CASES
     + _EXPECTED_TICKET_LINK_SHARE_DELETE_CASES
     + _EXPECTED_IDEAS_CASES
+    + _EXPECTED_IDEA_ISSUES_CASES
 )
 CASE_PATTERN = re.compile(r"(?:CORE|RES)-\d{3}")
 _CLIENT_NON_OPERATIONS = frozenset({"DEFAULT_BASE_URL", "base_url", "close", "aclose"})

@@ -48,6 +48,32 @@ IDEA_CONFLICT = {
         }
     ]
 }
+IDEA_ISSUES_LIST = {
+    "issues": [
+        {"id": 7, "provider": "linear", "identifier": "ENG-7", "state": "In Progress"},
+        {"id": 8, "provider": "app-27", "identifier": "ENG-7", "state": "Open"},
+        {"id": 9, "provider": "github", "identifier": "acme/widgets#8", "state": "Open"},
+        {"id": 10, "provider": "jira", "identifier": "ENG-7", "state": "Open"},
+    ],
+    "providers": [{"provider": "app-27", "name": "Acme Issues", "revision": "r1"}],
+    "github_destination": {
+        "repository": "acme/widgets",
+        "repository_id": "33",
+        "visibility": "private",
+    },
+    "jira_destination": {"revision": "jira-r1", "create_enabled": True},
+}
+IDEA_ISSUES_SEARCH = {"issues": [{"external_id": "ext-7", "identifier": "ENG-7"}]}
+IDEA_ISSUES_CONFLICT = {
+    "errors": [
+        {
+            "code": "not_valid",
+            "field": "issue",
+            "value": None,
+            "message": "Check the linked issues and request ID",
+        }
+    ]
+}
 
 REQUIRED_HEADINGS = (
     "Installation",
@@ -76,6 +102,7 @@ REQUIRED_HEADINGS = (
     "Collection and help center contents",
     "Tickets",
     "Ideas",
+    "Idea issues",
     "Assets",
     "News",
     "Ecommerce",
@@ -234,6 +261,18 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "ideas.update",
         "ideas.status_preview",
         "ideas.change_status",
+        "idea_issues.list",
+        "idea_issues.search",
+        "idea_issues.create",
+        "provider_revision",
+        "jira_revision",
+        "github_revision",
+        "projects_developer_app_id",
+        "request_id",
+        "confirm=True",
+        "caller-approved",
+        "Check the linked issues and request ID",
+        "read-only keys may list and search",
         "internal_ticket_notes_only",
         "other_contact",
         "already_shared",
@@ -249,7 +288,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "skip_notifications=False",
         "archived=True",
         "update_both=False",
-        "162 operations and 506 contract cases",
+        "165 operations and 512 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -889,6 +928,124 @@ def test_readme_ideas_review_examples_propagate_other_errors(
     assert "review-token-42" not in output.getvalue()
     assert_ideas_preview_request(preview_route)
     assert_ideas_change_request(change_route)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync idea issues example", "Async idea issues example"],
+)
+def test_readme_idea_issues_examples_use_caller_approved_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        list_route = mock.get("https://api.getgist.com/ideas/42/issues").mock(
+            return_value=httpx.Response(200, json=IDEA_ISSUES_LIST)
+        )
+        search_route = mock.post("https://api.getgist.com/ideas/42/issues/search").mock(
+            return_value=httpx.Response(200, json=IDEA_ISSUES_SEARCH)
+        )
+        create_route = mock.post("https://api.getgist.com/ideas/42/issues").mock(
+            side_effect=[httpx.Response(200, json=IDEA_ISSUES_LIST) for _ in range(8)]
+            + [httpx.Response(409, json=IDEA_ISSUES_CONFLICT)]
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == [
+        "linear ENG-7 In Progress",
+        "app-27 ENG-7 Open",
+        "github acme/widgets#8 Open",
+        "jira ENG-7 Open",
+        "providers: ['app-27']",
+        "github: acme/widgets",
+        "jira: jira-r1",
+        "matches: ['ext-7']",
+        "linked: ENG-7",
+        "conflict: not_valid",
+    ]
+    assert TOKEN not in output
+    assert list_route.call_count == 1
+    list_request = list_route.calls[0].request
+    assert list_request.method == "GET"
+    assert list_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert list_request.content == b""
+    assert "content-type" not in list_request.headers
+    assert "?" not in str(list_request.url)
+    assert search_route.call_count == 1
+    search_request = search_route.calls[0].request
+    assert search_request.method == "POST"
+    assert search_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert search_request.headers["content-type"] == "application/json"
+    assert json.loads(search_request.content) == {
+        "provider": "app-27",
+        "query": "Export report",
+    }
+    assert "?" not in str(search_request.url)
+    assert create_route.call_count == 9
+    expected_payloads = [
+        {"identifier": "ENG-7"},
+        {
+            "title": "Export reports",
+            "request_id": "create-1",
+            "confirm": True,
+            "destination": "linear-destination-v1",
+            "projects_developer_app_id": 9,
+        },
+        {"provider": "github", "identifier": "#8", "github_revision": "gh-r1"},
+        {
+            "provider": "github",
+            "title": "Export reports",
+            "request_id": "gh-1",
+            "confirm": True,
+            "repository": "acme/widgets",
+            "repository_id": "33",
+            "visibility": "private",
+        },
+        {
+            "provider": "jira",
+            "identifier": "ENG-7",
+            "jira_revision": "jira-r1",
+            "confirm": True,
+        },
+        {
+            "provider": "jira",
+            "title": "Export reports",
+            "request_id": "jira-1",
+            "confirm": True,
+            "jira_revision": "jira-r1",
+            "fields": {"priority": "3", "customfield_1": 2.5},
+        },
+        {
+            "provider": "app-27",
+            "provider_revision": "r1",
+            "identifier": "stable-id",
+            "confirm": True,
+        },
+        {
+            "provider": "app-27",
+            "provider_revision": "r1",
+            "title": "Export reports",
+            "request_id": "app-1",
+            "confirm": True,
+        },
+        {
+            "provider": "jira",
+            "title": "Export reports",
+            "request_id": "jira-2",
+            "confirm": True,
+            "jira_revision": "jira-stale",
+            "fields": {},
+        },
+    ]
+    for call, payload in zip(create_route.calls, expected_payloads, strict=True):
+        request = call.request
+        assert request.method == "POST"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert request.headers["content-type"] == "application/json"
+        assert json.loads(request.content) == payload
+        assert "?" not in str(request.url)
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

@@ -1,6 +1,6 @@
 # gist-sdk
 
-The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, news, file uploads and ecommerce.
+The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, idea issues, news, file uploads and ecommerce.
 
 Install `gist-sdk` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
 
@@ -81,10 +81,11 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `teams`, `teammates` | Yes |
 | `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment, status, link/unlink, share and delete; customer `tickets.create` also needs `write_conversations`) |
 | `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
+| `idea_issues` | Yes, with `read_ideas` for `list`/`search` and `write_ideas` for `create`; read-only keys may list and search |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
-Read-only API keys pass the read-only guard for GET requests and allowlisted POST searches such as `conversations.search` and `tickets.search`; other writes raise `gist_api.PermissionError` (`403`). Endpoint-specific access checks still apply. `gist_api.PermissionError` shadows the built-in exception name if imported directly.
+Read-only API keys pass the read-only guard for GET requests and allowlisted POST searches such as `conversations.search`, `tickets.search` and `idea_issues.search`; other writes raise `gist_api.PermissionError` (`403`). Endpoint-specific access checks still apply. `gist_api.PermissionError` shadows the built-in exception name if imported directly.
 
 The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`RateLimitError`); the client retries them as described under [Retries](#retries).
 
@@ -1071,6 +1072,208 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Idea issues
+
+`idea_issues.list(idea_id)` sends `GET /ideas/{idea_id}/issues`, `idea_issues.search(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues/search`, and `idea_issues.create(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues`. All three return the complete decoded response as a plain dictionary (not a `List` and not an unwrapped envelope), validate the `issues` marker (a 200 body with `errors` but no `issues` raises `UnprocessableEntityError`), and preserve `providers`, `github_destination`, `jira_destination` and unknown top-level keys alongside `issues`. There is no paging or `next_page`. `idea_issues.search` requires `provider` and `query`, is a read-only POST allowlisted for read-only keys and never paginates. `idea_issues.create` is one POST used either to link an existing issue or to create a new one: link with `identifier`, and for Jira or external providers also pass explicit `confirm=True` and the current revision (`jira_revision` or `provider_revision`); create with `title`, the caller's own `request_id` and explicit `confirm=True` plus provider-specific destination or repository fields. `provider` defaults to Linear when omitted; Linear creation accepts `destination` and `projects_developer_app_id`, GitHub creation uses the strings from the returned `github_destination` (`repository`, `repository_id`, `visibility`), Jira creation takes `jira_revision` and a flat `fields` map of scalar strings or numbers (and requires `create_enabled`), and external providers take `provider_revision`. Only pass caller-approved `confirm=True`, `request_id`, revisions and destinations: the SDK never invents approval, request IDs, confirmations or destinations, and never auto-retries a link or creation. `idea_issues.list` and `idea_issues.search` require OAuth scope `read_ideas` or a workspace API key (read-only keys may list and search); `idea_issues.create` requires `write_ideas` or a full workspace API key (read-only keys raise `PermissionError`, `403`). Hidden or unavailable workspaces, ideas or providers raise `NotFoundError` (`404`); validation failures raise `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`); stale revisions, changed destinations or connections and reused request IDs with different payloads raise plain `ApiError` (`409`, `not_valid`, message `Check the linked issues and request ID`); provider failures raise `ServerError` (`503`, `service_unavailable`). GET list follows the GET retry rules, while both POSTs are never replayed after an uncertain delivery, read timeout, reset or `5xx`; `429` follows [Retries](#retries). Invalid `idea_id` values and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
+
+### Sync idea issues example
+
+```python
+import os
+
+from gist_api import ApiError, Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    # List linked issues; returns the whole response with providers and destinations
+    issues = client.idea_issues.list(42)
+    for issue in issues["issues"]:
+        print(issue["provider"], issue["identifier"], issue["state"])
+    print("providers:", [provider["provider"] for provider in issues.get("providers", [])])
+    print("github:", issues.get("github_destination", {}).get("repository"))
+    print("jira:", issues.get("jira_destination", {}).get("revision"))
+
+    # Search one external provider (read-only keys may call this POST; there is no paging)
+    matches = client.idea_issues.search(42, provider="app-27", query="Export report")
+    print("matches:", [issue["external_id"] for issue in matches["issues"]])
+
+    # Link an existing Linear issue; Linear and GitHub links need no confirm
+    linked = client.idea_issues.create(42, identifier="ENG-7")
+    print("linked:", linked["issues"][0]["identifier"])
+
+    # Create a Linear issue using only caller-approved confirmation, request ID and destination
+    client.idea_issues.create(
+        42,
+        title="Export reports",
+        request_id="create-1",
+        confirm=True,
+        destination="linear-destination-v1",
+        projects_developer_app_id=9,
+    )
+
+    # GitHub creation uses the strings returned in github_destination
+    github = client.idea_issues.create(
+        42, provider="github", identifier="#8", github_revision="gh-r1"
+    )
+    destination = github["github_destination"]
+    client.idea_issues.create(
+        42,
+        provider="github",
+        title="Export reports",
+        request_id="gh-1",
+        confirm=True,
+        repository=destination["repository"],
+        repository_id=destination["repository_id"],
+        visibility=destination["visibility"],
+    )
+
+    # Jira links and creation require explicit confirm and current revision;
+    # fields keep scalar string and number values
+    client.idea_issues.create(
+        42, provider="jira", identifier="ENG-7", jira_revision="jira-r1", confirm=True
+    )
+    client.idea_issues.create(
+        42,
+        provider="jira",
+        title="Export reports",
+        request_id="jira-1",
+        confirm=True,
+        jira_revision="jira-r1",
+        fields={"priority": "3", "customfield_1": 2.5},
+    )
+
+    # External providers link or create with the current provider_revision
+    client.idea_issues.create(
+        42, provider="app-27", provider_revision="r1", identifier="stable-id", confirm=True
+    )
+    client.idea_issues.create(
+        42,
+        provider="app-27",
+        provider_revision="r1",
+        title="Export reports",
+        request_id="app-1",
+        confirm=True,
+    )
+
+    try:
+        # A stale revision or reused request_id returns 409; the SDK does not retry or re-confirm
+        client.idea_issues.create(
+            42,
+            provider="jira",
+            title="Export reports",
+            request_id="jira-2",
+            confirm=True,
+            jira_revision="jira-stale",
+            fields={},
+        )
+    except ApiError as error:
+        if error.status == 409:
+            print("conflict:", error.code)
+        else:
+            raise
+```
+
+### Async idea issues example
+
+```python
+import asyncio
+import os
+
+from gist_api import ApiError, AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        # List linked issues; returns the whole response with providers and destinations
+        issues = await client.idea_issues.list(42)
+        for issue in issues["issues"]:
+            print(issue["provider"], issue["identifier"], issue["state"])
+        print("providers:", [provider["provider"] for provider in issues.get("providers", [])])
+        print("github:", issues.get("github_destination", {}).get("repository"))
+        print("jira:", issues.get("jira_destination", {}).get("revision"))
+
+        # Search one external provider (read-only keys may call this POST; there is no paging)
+        matches = await client.idea_issues.search(42, provider="app-27", query="Export report")
+        print("matches:", [issue["external_id"] for issue in matches["issues"]])
+
+        # Link an existing Linear issue; Linear and GitHub links need no confirm
+        linked = await client.idea_issues.create(42, identifier="ENG-7")
+        print("linked:", linked["issues"][0]["identifier"])
+
+        # Create a Linear issue using only caller-approved confirmation, request ID and destination
+        await client.idea_issues.create(
+            42,
+            title="Export reports",
+            request_id="create-1",
+            confirm=True,
+            destination="linear-destination-v1",
+            projects_developer_app_id=9,
+        )
+
+        # GitHub creation uses the strings returned in github_destination
+        github = await client.idea_issues.create(
+            42, provider="github", identifier="#8", github_revision="gh-r1"
+        )
+        destination = github["github_destination"]
+        await client.idea_issues.create(
+            42,
+            provider="github",
+            title="Export reports",
+            request_id="gh-1",
+            confirm=True,
+            repository=destination["repository"],
+            repository_id=destination["repository_id"],
+            visibility=destination["visibility"],
+        )
+
+        # Jira links and creation require explicit confirm and current revision;
+        # fields keep scalar string and number values
+        await client.idea_issues.create(
+            42, provider="jira", identifier="ENG-7", jira_revision="jira-r1", confirm=True
+        )
+        await client.idea_issues.create(
+            42,
+            provider="jira",
+            title="Export reports",
+            request_id="jira-1",
+            confirm=True,
+            jira_revision="jira-r1",
+            fields={"priority": "3", "customfield_1": 2.5},
+        )
+
+        # External providers link or create with the current provider_revision
+        await client.idea_issues.create(
+            42, provider="app-27", provider_revision="r1", identifier="stable-id", confirm=True
+        )
+        await client.idea_issues.create(
+            42,
+            provider="app-27",
+            provider_revision="r1",
+            title="Export reports",
+            request_id="app-1",
+            confirm=True,
+        )
+
+        try:
+            # A stale revision or reused request_id returns 409; the SDK does not retry or re-confirm
+            await client.idea_issues.create(
+                42,
+                provider="jira",
+                title="Export reports",
+                request_id="jira-2",
+                confirm=True,
+                jira_revision="jira-stale",
+                fields={},
+            )
+        except ApiError as error:
+            if error.status == 409:
+                print("conflict:", error.code)
+            else:
+                raise
+
+
+asyncio.run(main())
+```
+
 ## Assets
 
 ```python
@@ -1298,7 +1501,7 @@ All SDK errors inherit from `gist_api.Error`; local misuse arguments raise `Valu
 | `gist_api.ServerError` | 5xx | |
 | `gist_api.ConnectionError` | — | Timeouts, refused connections, DNS and TLS failures; the original exception is available as `cause` and `__cause__`. |
 
-Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record or list key and gets that instead, it raises `UnprocessableEntityError` whose message is the first error message in the body, or `The API returned errors with HTTP 200` when the body has none. The presence of the expected key wins even if `errors` is also present. Whole-body methods without a marker (`contacts.batch_status`, `subscription_types.subscribe`, `subscription_types.unsubscribe`, `forms.subscribe`, `campaigns.subscribe`, `campaigns.unsubscribe`) return such bodies unchanged. Whole-body marker operations (`client.token_info` expects `workspace_id`, `contacts.batch_create` expects `batch_id`, `collections.update_contents` and `help_center.update_contents` expect `success`, `article_redirects.delete` expects `deleted`, and deletes of articles, collections and news items expect `message`) raise the same `UnprocessableEntityError`.
+Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record or list key and gets that instead, it raises `UnprocessableEntityError` whose message is the first error message in the body, or `The API returned errors with HTTP 200` when the body has none. The presence of the expected key wins even if `errors` is also present. Whole-body methods without a marker (`contacts.batch_status`, `subscription_types.subscribe`, `subscription_types.unsubscribe`, `forms.subscribe`, `campaigns.subscribe`, `campaigns.unsubscribe`) return such bodies unchanged. Whole-body marker operations (`client.token_info` expects `workspace_id`, `contacts.batch_create` expects `batch_id`, `collections.update_contents` and `help_center.update_contents` expect `success`, `article_redirects.delete` expects `deleted`, deletes of articles, collections and news items expect `message`, and `idea_issues.list`, `idea_issues.search` and `idea_issues.create` expect `issues`) raise the same `UnprocessableEntityError`.
 
 Error messages use the first structured error's `code` and `message`, then the first usable string when there are no structured errors, then top-level `message`, top-level `error`, and finally `HTTP <status>` (or `The API returned errors with HTTP <status>` for HTTP 200 error bodies). Non-JSON error bodies preserve the raw body and fallback status message. An empty 2xx response returns `None` before list wrapping (an empty page for list methods); invalid nonempty JSON in a 2xx response raises plain `ApiError` with message `Invalid JSON in response (HTTP <status>)` and is not retried. Non-object 2xx JSON is returned unchanged or wraps as an empty page, never as a field error.
 
@@ -1346,7 +1549,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (162 operations and 506 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (165 operations and 512 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 
