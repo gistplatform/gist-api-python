@@ -75,7 +75,7 @@ def test_boards_list_pages_boards_with_paging_only_parameters_and_returns_a_boar
     assert request.headers["authorization"] == "Bearer tok"
     assert request.headers["accept"] == "application/json"
     assert request.headers["user-agent"] == (
-        f"gist-api-python/1.0.0 python/{platform.python_version()}"
+        f"gist-api-python/1.1.0 python/{platform.python_version()}"
     )
     assert request.content == b""
     assert "content-type" not in request.headers
@@ -203,7 +203,7 @@ def test_boards_find_fetches_a_board_by_id_and_unwraps_the_board_envelope(
     assert request.headers["authorization"] == "Bearer tok"
     assert request.headers["accept"] == "application/json"
     assert request.headers["user-agent"] == (
-        f"gist-api-python/1.0.0 python/{platform.python_version()}"
+        f"gist-api-python/1.1.0 python/{platform.python_version()}"
     )
     assert request.content == b""
     assert "content-type" not in request.headers

@@ -237,6 +237,6 @@ def test_requests_send_accept_and_user_agent_without_content_type_on_get(
     request = route.calls[0].request
     assert request.headers["accept"] == "application/json"
     assert (
-        request.headers["user-agent"] == f"gist-api-python/1.0.0 python/{platform.python_version()}"
+        request.headers["user-agent"] == f"gist-api-python/1.1.0 python/{platform.python_version()}"
     )
     assert "content-type" not in request.headers

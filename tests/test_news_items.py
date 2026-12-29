@@ -519,7 +519,7 @@ def test_news_items_shipping_preview_previews_ordered_idea_ids_without_publishin
     assert request.headers["authorization"] == "Bearer tok"
     assert request.headers["accept"] == "application/json"
     assert request.headers["user-agent"] == (
-        f"gist-api-python/1.0.0 python/{platform.python_version()}"
+        f"gist-api-python/1.1.0 python/{platform.python_version()}"
     )
     _expect_json(request, payload)
     body = json.loads(request.content)

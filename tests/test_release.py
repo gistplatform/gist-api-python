@@ -144,13 +144,13 @@ def make_dist(
 
 def test_release_guard_accepts_current_repository() -> None:
     release = load_release()
-    info = release.check_release(ROOT, "v1.0.0")
+    info = release.check_release(ROOT, "v1.1.0")
 
-    assert info.version == "1.0.0"
-    assert info.date == "2026-12-18"
-    assert info.tag == "v1.0.0"
+    assert info.version == "1.1.0"
+    assert info.date == "2026-12-29"
+    assert info.tag == "v1.1.0"
     assert info.notes
-    assert "## 1.0.0" not in info.notes
+    assert "## 1.1.0" not in info.notes
     assert "### Added" in info.notes
 
 
@@ -337,7 +337,7 @@ def test_pyproject_distribution_metadata_and_allowlists() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
     assert 'name = "gist-sdk"' in text
-    assert 'version = "1.0.0"' in text
+    assert 'version = "1.1.0"' in text
     assert 'readme = "README.md"' in text
     assert 'requires-python = ">=3.10"' in text
     assert 'license = "MIT"' in text

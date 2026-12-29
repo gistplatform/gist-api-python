@@ -372,7 +372,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
     required_phrases = (
         "pip install gist-sdk",
         "import gist_api",
-        "gist-api-python/1.0.0",
+        "gist-api-python/1.1.0",
         "httpx",
         "base_url",
         "open_timeout",

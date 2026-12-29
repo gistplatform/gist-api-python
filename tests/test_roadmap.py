@@ -88,7 +88,7 @@ def test_roadmap_list_filters_live_roadmap_rows_by_board_and_status_and_returns_
     assert request.headers["authorization"] == "Bearer tok"
     assert request.headers["accept"] == "application/json"
     assert request.headers["user-agent"] == (
-        f"gist-api-python/1.0.0 python/{platform.python_version()}"
+        f"gist-api-python/1.1.0 python/{platform.python_version()}"
     )
     assert request.content == b""
     assert "content-type" not in request.headers
@@ -277,7 +277,7 @@ def test_roadmap_find_fetches_a_live_roadmap_post_by_public_post_id_and_unwraps_
     assert request.headers["authorization"] == "Bearer tok"
     assert request.headers["accept"] == "application/json"
     assert request.headers["user-agent"] == (
-        f"gist-api-python/1.0.0 python/{platform.python_version()}"
+        f"gist-api-python/1.1.0 python/{platform.python_version()}"
     )
     assert request.content == b""
     assert "content-type" not in request.headers

@@ -184,7 +184,7 @@ def test_posts_list_filters_private_posts_by_state_and_idea_id_and_returns_a_pos
     assert request.headers["authorization"] == "Bearer tok"
     assert request.headers["accept"] == "application/json"
     assert request.headers["user-agent"] == (
-        f"gist-api-python/1.0.0 python/{platform.python_version()}"
+        f"gist-api-python/1.1.0 python/{platform.python_version()}"
     )
     assert request.content == b""
     assert "content-type" not in request.headers
@@ -387,7 +387,7 @@ def test_posts_find_fetches_a_draft_post_by_id_and_unwraps_the_post_envelope(
     assert request.headers["authorization"] == "Bearer tok"
     assert request.headers["accept"] == "application/json"
     assert request.headers["user-agent"] == (
-        f"gist-api-python/1.0.0 python/{platform.python_version()}"
+        f"gist-api-python/1.1.0 python/{platform.python_version()}"
     )
     assert request.content == b""
     assert "content-type" not in request.headers

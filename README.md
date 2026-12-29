@@ -62,7 +62,7 @@ client = Client(
 )
 ```
 
-Invalid values raise `ValueError`; wrong types or invalid call signatures raise `TypeError`. Both are rejected locally before any request is sent. Requests send `Accept: application/json` and `User-Agent: gist-api-python/1.0.0 python/<runtime version>` using the installed package and Python versions. Tokens are never sent in query parameters or included in error messages.
+Invalid values raise `ValueError`; wrong types or invalid call signatures raise `TypeError`. Both are rejected locally before any request is sent. Requests send `Accept: application/json` and `User-Agent: gist-api-python/1.1.0 python/<runtime version>` using the installed package and Python versions. Tokens are never sent in query parameters or included in error messages.
 
 Positional IDs accept strings or integers, are required and must not be blank, `.` or `..`. Path segments are percent-encoded, including dots as `%2E`, spaces as `%20` and embedded slashes as `%2F`. Parent IDs are validated before child IDs.
 
@@ -2302,7 +2302,7 @@ The `.github/workflows/release.yml` workflow runs the offline release guard (`sc
 One-time setup: on PyPI add a trusted publisher for the `gist-sdk` package with repository `gistplatform/gist-api-python`, workflow `release.yml`, and no environment. Local guard checks and offline release tests:
 
 ```sh
-uv run python scripts/release.py check --tag v1.0.0
+uv run python scripts/release.py check --tag v1.1.0
 uv run pytest -q tests/test_release.py tests/test_readme.py
 ```
 
