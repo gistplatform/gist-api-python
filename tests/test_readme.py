@@ -494,6 +494,7 @@ def test_readme_ticket_private_activity_examples_read_notes_assign_and_change_st
     heading: str,
 ) -> None:
     monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    monkeypatch.setattr("time.time", lambda: 1800000000 - 3600)
     block = extract_example(readme_text(), heading)
     note = {
         "id": 21,

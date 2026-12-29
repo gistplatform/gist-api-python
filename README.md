@@ -623,6 +623,7 @@ client.tickets.create(
 client.conversations.convert_to_ticket(42, ticket_type_id=9, title="Charged twice")
 client.tickets.update(7, title="Recount", skip_notifications=False)
 
+import time
 # Read private notes on an internal ticket (read_tickets or read-only key)
 notes = client.tickets.messages(7, page=1, per_page=50, order_by="created_at", order="desc")
 for note in notes:
@@ -639,7 +640,7 @@ client.tickets.assign(7, assignee_id=9, assignee_type="team")
 client.tickets.assign(7, assignee_id=None)
 
 # Change state; snoozing needs a future Unix timestamp
-client.tickets.change_status(7, state="snoozed", snooze_until=1800000000, email="ada@example.com")
+client.tickets.change_status(7, state="snoozed", snooze_until=int(time.time()) + 3600, email="ada@example.com")
 client.tickets.change_status(7, state="closed", from_={"type": "bot"})
 ```
 
@@ -800,6 +801,7 @@ asyncio.run(main())
 
 ```python
 import os
+import time
 
 from gist_api import Client, UnprocessableEntityError
 
@@ -816,9 +818,9 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
     print(assigned["team_assigned_id"])  # None
 
     snoozed = client.tickets.change_status(
-        7, state="snoozed", snooze_until=1800000000, email="ada@example.com"
+        7, state="snoozed", snooze_until=int(time.time()) + 3600, email="ada@example.com"
     )
-    print(snoozed["snoozed_until"])  # 1800000000
+    print(snoozed["snoozed_until"])  # Unix timestamp one hour from now
 
     try:
         client.tickets.change_status(8, state="closed", teammate_id=5)
@@ -831,6 +833,7 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
 ```python
 import asyncio
 import os
+import time
 
 from gist_api import AsyncClient, UnprocessableEntityError
 
@@ -853,9 +856,9 @@ async def main() -> None:
         print(assigned["team_assigned_id"])  # None
 
         snoozed = await client.tickets.change_status(
-            7, state="snoozed", snooze_until=1800000000, email="ada@example.com"
+            7, state="snoozed", snooze_until=int(time.time()) + 3600, email="ada@example.com"
         )
-        print(snoozed["snoozed_until"])  # 1800000000
+        print(snoozed["snoozed_until"])  # Unix timestamp one hour from now
 
         try:
             await client.tickets.change_status(8, state="closed", teammate_id=5)
