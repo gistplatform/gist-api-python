@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any, cast
 
 from ..helpers import path, require_id
@@ -10,7 +11,7 @@ _Filters = list[dict[str, Any]]
 
 
 def _search_body(filter_query: _Filters | None) -> dict[str, Any]:
-    return {"filter_query": [] if filter_query is None else filter_query}
+    return {"filter_query": [] if filter_query is None else deepcopy(filter_query)}
 
 
 class Tickets(BaseResource):

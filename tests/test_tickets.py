@@ -474,15 +474,19 @@ def test_tickets_search_reposts_snapshotted_body_across_cursor_pages_until_empty
     next_url = f"{base_url}&starting_after={cursor}"
     last_url = f"{base_url}&starting_after={next_cursor}"
     expected_body = json.dumps({"filter_query": snapshot}, separators=(",", ":")).encode()
-    first_route = respx_mock.post(base_url).mock(
-        return_value=httpx.Response(
+
+    def first_response(request: httpx.Request) -> httpx.Response:
+        # Simulate a caller editing the filter before the response arrives.
+        filter_query[0]["criteria"][0]["value"] = "in flight"
+        return httpx.Response(
             200,
             json={
                 "tickets": [TICKET],
                 "pages": {"next": next_url, "starting_after": cursor},
             },
         )
-    )
+
+    first_route = respx_mock.post(base_url).mock(side_effect=first_response)
     second_route = respx_mock.post(next_url).mock(
         return_value=httpx.Response(
             200,
