@@ -11,9 +11,43 @@ import httpx
 import pytest
 import respx
 
+from gist_api import ApiError
+
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 TOKEN = "readme-test-token"
+IDEA_PREVIEW = {
+    "topic_id": 42,
+    "idea": "open",
+    "next_idea": "planned",
+    "post": "planned",
+    "next_post": "planned",
+    "state": "published",
+    "live_title": "Export reports as CSV",
+    "can_update_both": True,
+    "notification": "none",
+    "review": "review-token-42",
+    "stops_release": False,
+    "shared_release": False,
+}
+CHANGED_IDEA = {
+    "id": 42,
+    "title": "Export reports as CSV",
+    "description": "Download the filtered report.",
+    "status": "planned",
+    "created_at": "2026-12-01T09:00:00.000Z",
+    "updated_at": "2026-12-29T12:00:00.000Z",
+}
+IDEA_CONFLICT = {
+    "errors": [
+        {
+            "code": "not_valid",
+            "field": "post",
+            "value": None,
+            "message": "Feedback changed or already exists",
+        }
+    ]
+}
 
 REQUIRED_HEADINGS = (
     "Installation",
@@ -41,6 +75,7 @@ REQUIRED_HEADINGS = (
     "Article redirects",
     "Collection and help center contents",
     "Tickets",
+    "Ideas",
     "Assets",
     "News",
     "Ecommerce",
@@ -193,6 +228,12 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "tickets.unlink",
         "tickets.share",
         "tickets.delete",
+        "ideas.list",
+        "ideas.find",
+        "ideas.create",
+        "ideas.update",
+        "ideas.status_preview",
+        "ideas.change_status",
         "internal_ticket_notes_only",
         "other_contact",
         "already_shared",
@@ -200,9 +241,15 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "read_tickets",
         "write_tickets",
         "write_conversations",
+        "read_ideas",
+        "write_ideas",
+        "publish_feedback",
+        "Feedback changed or already exists",
+        "invalid_record",
         "skip_notifications=False",
         "archived=True",
-        "156 operations and 494 contract cases",
+        "update_both=False",
+        "162 operations and 506 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -674,6 +721,174 @@ def test_readme_ticket_link_share_delete_examples_use_distinct_tickets_and_show_
     assert "content-type" not in delete_route.calls[0].request.headers
     assert json.loads(refused_link_route.calls[0].request.content) == {"conversation_id": 43}
     assert all("?" not in str(request.url) for request in requests)
+
+
+def run_ideas_example(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+    confirmation: str,
+    change_response: httpx.Response,
+) -> tuple[str, Any, Any, list[str]]:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    prompts: list[str] = []
+
+    def answer(prompt: str) -> str:
+        prompts.append(prompt)
+        return confirmation
+
+    monkeypatch.setattr("builtins.input", answer)
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        preview_route = mock.post("https://api.getgist.com/ideas/42/status_preview").mock(
+            return_value=httpx.Response(200, json={"preview": IDEA_PREVIEW})
+        )
+        change_route = mock.post("https://api.getgist.com/ideas/42/change_status").mock(
+            return_value=change_response
+        )
+        output = run_example(block)
+    return output, preview_route, change_route, prompts
+
+
+def assert_ideas_preview_request(preview_route: Any) -> None:
+    assert preview_route.call_count == 1
+    request = preview_route.calls[0].request
+    assert request.method == "POST"
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert request.headers["content-type"] == "application/json"
+    body = json.loads(request.content)
+    assert body == {"status": "planned", "update_both": False}
+    assert "version" not in body
+
+
+def assert_ideas_change_request(change_route: Any) -> None:
+    assert change_route.call_count == 1
+    request = change_route.calls[0].request
+    assert request.method == "POST"
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert request.headers["content-type"] == "application/json"
+    body = json.loads(request.content)
+    assert body == {
+        "status": "planned",
+        "update_both": False,
+        "review": "review-token-42",
+    }
+    assert "version" not in body
+
+
+PROPOSED_CHANGE_LINES = [
+    "Proposed change:",
+    "  idea: open -> planned",
+    "  post: planned -> planned",
+    "  post state: published",
+    "  live title: Export reports as CSV",
+    "  notification: none",
+    "  can update both: True",
+]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync ideas review example", "Async ideas review example"],
+)
+def test_readme_ideas_review_examples_decline_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    output, preview_route, change_route, prompts = run_ideas_example(
+        monkeypatch, heading, "", httpx.Response(200, json={"idea": CHANGED_IDEA})
+    )
+
+    assert output.splitlines() == [*PROPOSED_CHANGE_LINES, "Declined; no change submitted."]
+    assert TOKEN not in output
+    assert "review-token-42" not in output
+    assert len(prompts) == 1
+    assert "[y/N]" in prompts[0]
+    assert_ideas_preview_request(preview_route)
+    assert change_route.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync ideas review example", "Async ideas review example"],
+)
+def test_readme_ideas_review_examples_submit_approved_review_once(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    output, preview_route, change_route, prompts = run_ideas_example(
+        monkeypatch, heading, "y", httpx.Response(200, json={"idea": CHANGED_IDEA})
+    )
+
+    assert output.splitlines() == [*PROPOSED_CHANGE_LINES, "planned"]
+    assert TOKEN not in output
+    assert "review-token-42" not in output
+    assert len(prompts) == 1
+    assert "[y/N]" in prompts[0]
+    assert_ideas_preview_request(preview_route)
+    assert_ideas_change_request(change_route)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync ideas review example", "Async ideas review example"],
+)
+def test_readme_ideas_review_examples_stop_on_conflict_without_resubmitting(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    output, preview_route, change_route, prompts = run_ideas_example(
+        monkeypatch, heading, "y", httpx.Response(409, json=IDEA_CONFLICT)
+    )
+
+    assert output.splitlines() == [
+        *PROPOSED_CHANGE_LINES,
+        "Review is stale (409); stop and preview again for new approval.",
+    ]
+    assert TOKEN not in output
+    assert "review-token-42" not in output
+    assert len(prompts) == 1
+    assert "[y/N]" in prompts[0]
+    assert_ideas_preview_request(preview_route)
+    assert_ideas_change_request(change_route)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync ideas review example", "Async ideas review example"],
+)
+def test_readme_ideas_review_examples_propagate_other_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    refusal = {
+        "errors": [
+            {
+                "code": "invalid_record",
+                "message": "Invalid Feedback parameters",
+            }
+        ]
+    }
+    output = io.StringIO()
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        preview_route = mock.post("https://api.getgist.com/ideas/42/status_preview").mock(
+            return_value=httpx.Response(200, json={"preview": IDEA_PREVIEW})
+        )
+        change_route = mock.post("https://api.getgist.com/ideas/42/change_status").mock(
+            return_value=httpx.Response(422, json=refusal)
+        )
+        with contextlib.redirect_stdout(output):
+            with pytest.raises(ApiError) as raised:
+                exec(compile(block, "<README example>", "exec"), {"__name__": "__main__"})
+
+    assert raised.value.status == 422
+    assert raised.value.code == "invalid_record"
+    assert TOKEN not in output.getvalue()
+    assert "review-token-42" not in output.getvalue()
+    assert_ideas_preview_request(preview_route)
+    assert_ideas_change_request(change_route)
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

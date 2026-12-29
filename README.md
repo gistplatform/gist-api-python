@@ -1,6 +1,6 @@
 # gist-sdk
 
-The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, news, file uploads and ecommerce.
+The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, news, file uploads and ecommerce.
 
 Install `gist-sdk` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
 
@@ -80,6 +80,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
 | `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment, status, link/unlink, share and delete; customer `tickets.create` also needs `write_conversations`) |
+| `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -952,6 +953,124 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Ideas
+
+```python
+from gist_api import ApiError
+
+# List ideas with q and status filters (page/per_page default 1/50, max 60)
+ideas = client.ideas.list(q="export report", status="open", page=1, per_page=20)
+for idea in ideas:
+    print(idea["id"], idea["status"])
+
+# Find an idea by idea ID; linked post IDs are separate
+client.ideas.find(42)
+
+# Create and edit flat title/description attributes. Explicit None clears the
+# description; omitting description preserves the existing one.
+client.ideas.create(title="Export reports as CSV", description="Download the filtered report.")
+client.ideas.update(42, description=None)
+client.ideas.update(42, title="Export filtered reports as CSV")
+
+# Preview a status change, show the proposal and apply only the returned review
+# after explicit confirmation; never print or hardcode the review token.
+preview = client.ideas.status_preview(42, status="in_progress", update_both=False)
+print("Proposed change:")
+print("  idea:", preview["idea"], "->", preview["next_idea"])
+print("  post:", preview["post"], "->", preview["next_post"])
+print("  post state:", preview["state"])
+print("  live title:", preview["live_title"])
+print("  notification:", preview["notification"])
+print("  can update both:", preview["can_update_both"])
+if input("Apply this status change? [y/N]: ").strip().lower() in {"y", "yes"}:
+    try:
+        changed = client.ideas.change_status(
+            42, status="in_progress", update_both=False, review=preview["review"]
+        )
+        print(changed["status"])
+    except ApiError as error:
+        if error.status == 409:
+            print("Review is stale (409); stop and preview again for new approval.")
+        else:
+            raise
+else:
+    print("Declined; no change submitted.")
+```
+
+`ideas.list(q=..., status=..., page=..., per_page=...)` sends `GET /ideas` and returns a `List` (or `AsyncList`) with `pages` metadata; only `q` and `status` filters are accepted, `next_page()` and `auto_paging_iter()` retain those filters in page links, and a blank ideas page has no next page. `ideas.find(id)` sends `GET /ideas/{id}` and unwraps the `idea` envelope. `ideas.create(attrs)` sends `POST /ideas` and `ideas.update(id, attrs)` sends `PATCH /ideas/{id}`; both send flat JSON bodies containing only `title` and/or `description` (no wrapper or query parameters), unwrap the `idea` envelope and never publish a post. Explicit `description=None` clears a description while omitting the key preserves it; unknown fields, nested values and status fields are passed through for the server to reject with `422`. Idea IDs and timestamps are server-read-only, and a linked post ID is not an idea ID. `ideas.status_preview(id, attrs)` sends one `POST /ideas/{id}/status_preview` request with `status` and optional `update_both` (no post `version`), returns the unwrapped `preview` and never writes. `ideas.change_status(id, attrs)` sends `POST /ideas/{id}/change_status` with `status`, optional `update_both` and the caller's explicit nonblank `review` from that preview, and unwraps the updated `idea`; explicit `update_both=False` is preserved and must match the preview. A stale or mismatched review or an invalid `update_both=True` raises plain `ApiError` with status `409`, code `not_valid` and message `Feedback changed or already exists`; the SDK never refreshes a review, invents approval, resubmits a change or retries it. Ideas require OAuth scope `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update` and `publish_feedback` for `status_preview`/`change_status`, or a workspace API key; read-only keys may read but raise `PermissionError` (`403`) on writes. Hidden or unavailable workspaces return `NotFoundError` (`404`); validation failures raise `UnprocessableEntityError` (`422`, code `invalid_record`, message `Invalid Feedback parameters`). Writes are never retried after an uncertain delivery, read timeout, reset or `5xx`; `429` and transient GET failures follow [Retries](#retries). Invalid idea IDs and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
+
+### Sync ideas review example
+
+```python
+import os
+
+from gist_api import ApiError, Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    preview = client.ideas.status_preview(42, status="planned", update_both=False)
+    print("Proposed change:")
+    print("  idea:", preview["idea"], "->", preview["next_idea"])
+    print("  post:", preview["post"], "->", preview["next_post"])
+    print("  post state:", preview["state"])
+    print("  live title:", preview["live_title"])
+    print("  notification:", preview["notification"])
+    print("  can update both:", preview["can_update_both"])
+
+    answer = input("Apply this status change? [y/N]: ").strip().lower()
+    if answer in {"y", "yes"}:
+        try:
+            changed = client.ideas.change_status(
+                42, status="planned", update_both=False, review=preview["review"]
+            )
+            print(changed["status"])
+        except ApiError as error:
+            if error.status == 409:
+                print("Review is stale (409); stop and preview again for new approval.")
+            else:
+                raise
+    else:
+        print("Declined; no change submitted.")
+```
+
+### Async ideas review example
+
+```python
+import asyncio
+import os
+
+from gist_api import ApiError, AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        preview = await client.ideas.status_preview(42, status="planned", update_both=False)
+        print("Proposed change:")
+        print("  idea:", preview["idea"], "->", preview["next_idea"])
+        print("  post:", preview["post"], "->", preview["next_post"])
+        print("  post state:", preview["state"])
+        print("  live title:", preview["live_title"])
+        print("  notification:", preview["notification"])
+        print("  can update both:", preview["can_update_both"])
+
+        answer = input("Apply this status change? [y/N]: ").strip().lower()
+        if answer in {"y", "yes"}:
+            try:
+                changed = await client.ideas.change_status(
+                    42, status="planned", update_both=False, review=preview["review"]
+                )
+                print(changed["status"])
+            except ApiError as error:
+                if error.status == 409:
+                    print("Review is stale (409); stop and preview again for new approval.")
+                else:
+                    raise
+        else:
+            print("Declined; no change submitted.")
+
+
+asyncio.run(main())
+```
+
 ## Assets
 
 ```python
@@ -1227,7 +1346,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (156 operations and 494 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (162 operations and 506 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 
