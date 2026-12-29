@@ -97,12 +97,12 @@ def test_real_inventory_is_complete_and_unique() -> None:
     assert list(inventory.cases) == cases
     assert operations == list(parity.EXPECTED_OPERATIONS)
     assert cases == list(parity.EXPECTED_CASES)
-    assert len(operations) == 144
-    assert len(set(operations)) == 144
-    assert len(cases) == 470
-    assert len(set(cases)) == 470
+    assert len(operations) == 145
+    assert len(set(operations)) == 145
+    assert len(cases) == 472
+    assert len(set(cases)) == 472
     expected_cases = [f"CORE-{index:03d}" for index in range(1, 133)]
-    expected_cases += [f"RES-{index:03d}" for index in range(1, 339)]
+    expected_cases += [f"RES-{index:03d}" for index in range(1, 341)]
     assert set(cases) == set(expected_cases)
     assert {
         "client.token_info",
@@ -124,6 +124,7 @@ def test_real_inventory_is_complete_and_unique() -> None:
         "ticket_states.list",
         "tickets.list",
         "tickets.find",
+        "tickets.search",
     } <= set(operations)
 
 
@@ -140,8 +141,8 @@ def test_cli_standalone_real_inventory() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     output = result.stdout
     assert "PARITY OK" in output
-    assert "operations=144/144 sync, 144/144 async" in output
-    assert "cases=470/470 sync, 470/470 async" in output
+    assert "operations=145/145 sync, 145/145 async" in output
+    assert "cases=472/472 sync, 472/472 async" in output
     assert (
         "client.token_info | sync=gist_api.client.Client.token_info | "
         "async=gist_api.client.AsyncClient.token_info |"
@@ -255,6 +256,19 @@ def test_cli_standalone_real_inventory() -> None:
         "async=gist_api.resources.tickets.AsyncTickets.find |"
     ) in output
     assert (
+        "tickets.search | "
+        "sync=gist_api.resources.tickets.Tickets.search | "
+        "async=gist_api.resources.tickets.AsyncTickets.search |"
+    ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_search_posts_nested_filter_query_with_time_filters[sync]"
+    ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_search_reposts_snapshotted_body_across_cursor_pages_until_empty[async]"
+    ) in output
+    assert (
         "tests/test_ticket_types.py::"
         "test_ticket_types_list_selects_archived_ticket_types_only_with_archived_true[sync]"
     ) in output
@@ -321,11 +335,11 @@ def test_duplicate_contract_entries_rejected(
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
-        ("missing_operation", "missing operations: tickets.find"),
+        ("missing_operation", "missing operations: tickets.search"),
         ("stale_operation", "unexpected operations: help_center.search"),
         ("reordered_operations", "operation order differs from expected inventory"),
-        ("missing_case", "missing cases: RES-338"),
-        ("extra_case", "unexpected cases: RES-339"),
+        ("missing_case", "missing cases: RES-340"),
+        ("extra_case", "unexpected cases: RES-341"),
         ("reordered_cases", "case order differs from expected inventory"),
     ],
 )
@@ -343,7 +357,7 @@ def test_inventory_rejects_missing_stale_or_reordered_entries(
     elif mutate == "missing_case":
         cases = cases[:-1]
     elif mutate == "extra_case":
-        cases = cases + ["RES-339"]
+        cases = cases + ["RES-341"]
     else:
         cases = [cases[1], cases[0], *cases[2:]]
     path = tmp_path / f"{mutate}.json"
@@ -504,7 +518,7 @@ def test_unexecuted_async_case_rejected() -> None:
     inventory = parity.load_inventory()
     records = synthetic_records(parity, inventory)
     records = [
-        record for record in records if not (record.mode == "async" and "RES-338" in record.cases)
+        record for record in records if not (record.mode == "async" and "RES-340" in record.cases)
     ]
 
     with pytest.raises(parity.ParityError) as caught:
@@ -512,7 +526,7 @@ def test_unexecuted_async_case_rejected() -> None:
 
     message = str(caught.value)
     assert "uncovered case in async" in message
-    assert "RES-338" in message
+    assert "RES-340" in message
 
 
 def test_missing_async_article_redirect_binding_rejected(
@@ -557,6 +571,7 @@ def test_missing_async_help_center_binding_rejected(
         ("ticket_states", "AsyncTicketStates", "list", "ticket_states.list"),
         ("tickets", "AsyncTickets", "list", "tickets.list"),
         ("tickets", "AsyncTickets", "find", "tickets.find"),
+        ("tickets", "AsyncTickets", "search", "tickets.search"),
     ],
 )
 def test_missing_async_ticket_read_binding_rejected(

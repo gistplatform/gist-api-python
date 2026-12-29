@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -14,6 +16,8 @@ from gist_api import (
     List,
     NotFoundError,
     PermissionError,
+    ServerError,
+    UnprocessableEntityError,
 )
 
 TICKET = {
@@ -387,3 +391,395 @@ def test_ticket_reads_map_invalid_kind_auth_and_scope_errors(
     assert len(kind_route.calls) == 1
     assert len(states_route.calls) == 1
     assert len(types_route.calls) == 1
+
+
+@pytest.mark.case("RES-339")
+@pytest.mark.operation("tickets.search")
+def test_tickets_search_posts_nested_filter_query_with_time_filters(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    filter_query = [
+        {
+            "criteria": [
+                {"key": "kind", "operator": "=", "value": "internal"},
+                {"key": "title", "operator": "~", "value": "refund"},
+            ]
+        },
+        {"criteria": [{"key": "ticket_state_id", "operator": "IN", "value": [3, 5]}]},
+    ]
+    url = (
+        "https://api.getgist.com/tickets/search?page=2&per_page=10"
+        "&order_by=created_at&order=asc&created_since=1735000000&updated_since=1735000100"
+    )
+    page_metadata = {"first": url, "last": url}
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(200, json={"tickets": [TICKET], "pages": page_metadata})
+    )
+    client = make_client(access_token="sk-gist-read-only")
+
+    page = run(
+        client.tickets.search(
+            filter_query,
+            page=2,
+            per_page=10,
+            order_by="created_at",
+            order="asc",
+            created_since=1_735_000_000,
+            updated_since=1_735_000_100,
+        )
+    )
+
+    assert isinstance(page, List if mode == "sync" else AsyncList)
+    assert page.to_list() == [TICKET]
+    assert page.pages == page_metadata
+    assert page.has_next_page is False
+    assert run(page.next_page()) is None
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer sk-gist-read-only"
+    assert request.headers["content-type"] == "application/json"
+    assert (
+        request.content
+        == json.dumps({"filter_query": filter_query}, separators=(",", ":")).encode()
+    )
+    assert len(respx_mock.calls) == 1
+
+
+@pytest.mark.case("RES-340")
+@pytest.mark.operation("tickets.search")
+def test_tickets_search_reposts_snapshotted_body_across_cursor_pages_until_empty(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="sk-gist-read-only")
+    filter_query = [
+        {"criteria": [{"key": "title", "operator": "~", "value": "refund"}]},
+        {"criteria": [{"key": "ticket_state_id", "operator": "IN", "value": [3, 5]}]},
+    ]
+    snapshot = copy.deepcopy(filter_query)
+    other_ticket = {**TICKET, "id": 8, "number": 43, "title": "Billing"}
+    cursor = "WyJ1cGRhdGVkX2F0IiwiYXNjIiwxNzM1MDAwMDAwMDAwMDAwLDdd.1735000001000000"
+    next_cursor = "WyJ1cGRhdGVkX2F0IiwiYXNjIiwxNzM1MDAwMDAwMDAwMDAwLDhd.1735000001000000"
+    base_url = (
+        "https://api.getgist.com/tickets/search?order_by=updated_at&order=asc&per_page=2"
+        "&created_since=1735000000&updated_since=1735000100"
+    )
+    next_url = f"{base_url}&starting_after={cursor}"
+    last_url = f"{base_url}&starting_after={next_cursor}"
+    expected_body = json.dumps({"filter_query": snapshot}, separators=(",", ":")).encode()
+    first_route = respx_mock.post(base_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "tickets": [TICKET],
+                "pages": {"next": next_url, "starting_after": cursor},
+            },
+        )
+    )
+    second_route = respx_mock.post(next_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "tickets": [other_ticket],
+                "pages": {"next": last_url, "starting_after": next_cursor},
+            },
+        )
+    )
+    third_route = respx_mock.post(last_url).mock(
+        return_value=httpx.Response(200, json={"tickets": {}})
+    )
+    empty_route = respx_mock.post("https://api.getgist.com/tickets/search").mock(
+        return_value=httpx.Response(200, json={"tickets": {}})
+    )
+
+    empty = run(client.tickets.search())
+    first = run(
+        client.tickets.search(
+            filter_query,
+            order_by="updated_at",
+            order="asc",
+            per_page=2,
+            created_since=1_735_000_000,
+            updated_since=1_735_000_100,
+        )
+    )
+
+    assert isinstance(empty, List if mode == "sync" else AsyncList)
+    assert empty.to_list() == []
+    assert empty.pages == {}
+    assert empty.has_next_page is False
+    assert run(empty.next_page()) is None
+    assert isinstance(first, List if mode == "sync" else AsyncList)
+    assert first.to_list() == [TICKET]
+    assert first.pages == {"next": next_url, "starting_after": cursor}
+    assert first.has_next_page is True
+    assert len(empty_route.calls) == 1
+    assert empty_route.calls[0].request.content == b'{"filter_query":[]}'
+    assert len(first_route.calls) == 1
+    assert first_route.calls[0].request.content == expected_body
+    assert len(second_route.calls) == 0
+
+    filter_query[0]["criteria"][0]["value"] = "tampered"
+    filter_query[1]["criteria"][0]["value"].append(99)
+
+    second = run(first.next_page())
+
+    assert second is not None
+    assert isinstance(second, List if mode == "sync" else AsyncList)
+    assert second.to_list() == [other_ticket]
+    assert second.pages == {"next": last_url, "starting_after": next_cursor}
+    assert second.has_next_page is True
+    assert len(second_route.calls) == 1
+    assert second_route.calls[0].request.content == expected_body
+    assert len(third_route.calls) == 0
+
+    third = run(second.next_page())
+
+    assert third is not None
+    assert isinstance(third, List if mode == "sync" else AsyncList)
+    assert third.to_list() == []
+    assert third.pages == {}
+    assert third.has_next_page is False
+    assert run(third.next_page()) is None
+    assert len(third_route.calls) == 1
+    assert third_route.calls[0].request.content == expected_body
+    assert len(respx_mock.calls) == 4
+    assert all(call.request.method == "POST" for call in respx_mock.calls)
+
+
+@pytest.mark.operation("tickets.search")
+def test_tickets_search_auto_paging_stops_on_repeated_next_link(
+    mode: str,
+    run: Callable[[Any], Any],
+    tickets: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    filter_query = [{"criteria": [{"key": "kind", "operator": "=", "value": "internal"}]}]
+    other_ticket = {**TICKET, "id": 8, "number": 43, "title": "Billing"}
+    first_url = "https://api.getgist.com/tickets/search?per_page=1"
+    next_url = "https://api.getgist.com/tickets/search?per_page=1&starting_after=repeat"
+    first_route = respx_mock.post(first_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={"tickets": [TICKET], "pages": {"next": next_url}},
+        )
+    )
+    second_route = respx_mock.post(next_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={"tickets": [other_ticket], "pages": {"next": next_url}},
+        )
+    )
+    page = run(tickets.search(filter_query, per_page=1))
+
+    if mode == "sync":
+        records = list(page.auto_paging_iter())
+    else:
+
+        async def gather() -> list[Any]:
+            return [item async for item in page.auto_paging_iter()]
+
+        records = run(gather())
+
+    assert records == [TICKET, other_ticket]
+    assert len(first_route.calls) == 1
+    assert len(second_route.calls) == 1
+    expected_body = json.dumps({"filter_query": filter_query}, separators=(",", ":")).encode()
+    assert first_route.calls[0].request.method == "POST"
+    assert second_route.calls[0].request.method == "POST"
+    assert first_route.calls[0].request.content == expected_body
+    assert second_route.calls[0].request.content == expected_body
+    assert len(respx_mock.calls) == 2
+
+
+@pytest.mark.operation("tickets.search")
+def test_tickets_search_auto_paging_stops_at_empty_tickets_object(
+    mode: str,
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="sk-gist-read-only")
+    filter_query = [{"criteria": [{"key": "kind", "operator": "=", "value": "internal"}]}]
+    first_url = "https://api.getgist.com/tickets/search?order_by=updated_at&order=asc&per_page=2"
+    next_url = f"{first_url}&starting_after=bound.1735000001000000"
+    expected_body = json.dumps({"filter_query": filter_query}, separators=(",", ":")).encode()
+    first_route = respx_mock.post(first_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "tickets": [TICKET],
+                "pages": {"next": next_url, "starting_after": "bound.1735000001000000"},
+            },
+        )
+    )
+    next_route = respx_mock.post(next_url).mock(
+        return_value=httpx.Response(200, json={"tickets": {}})
+    )
+    page = run(client.tickets.search(filter_query, order_by="updated_at", order="asc", per_page=2))
+    assert len(next_route.calls) == 0
+
+    if mode == "sync":
+        records = list(page.auto_paging_iter())
+    else:
+
+        async def gather() -> list[Any]:
+            return [item async for item in page.auto_paging_iter()]
+
+        records = run(gather())
+
+    assert records == [TICKET]
+    assert len(first_route.calls) == 1
+    assert len(next_route.calls) == 1
+    assert first_route.calls[0].request.content == expected_body
+    assert next_route.calls[0].request.content == expected_body
+    assert len(respx_mock.calls) == 2
+
+
+@pytest.mark.operation("tickets.search")
+def test_tickets_search_does_not_retry_503_even_with_retries_enabled(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/tickets/search?page=1"
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(
+            503,
+            json={"status": "error", "errors": "Unavailable"},
+        )
+    )
+    client = make_client(access_token="sk-gist-read-only", max_retries=2)
+
+    with pytest.raises(ServerError) as exc_info:
+        run(client.tickets.search([], page=1))
+
+    assert exc_info.value.status == 503
+    assert exc_info.value.message == "Unavailable"
+    assert len(route.calls) == 1
+    assert route.calls[0].request.content == b'{"filter_query":[]}'
+
+
+@pytest.mark.operation("tickets.search")
+def test_tickets_search_maps_errors_and_preserves_permissions(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="tok")
+    urls = {
+        "invalid_filter": "https://api.getgist.com/tickets/search?page=1",
+        "pagination": "https://api.getgist.com/tickets/search?page=0",
+        "unauthorized": "https://api.getgist.com/tickets/search?order=desc",
+        "forbidden": "https://api.getgist.com/tickets/search?order=asc",
+        "missing": "https://api.getgist.com/tickets/search?per_page=1",
+        "errors": "https://api.getgist.com/tickets/search?per_page=2",
+    }
+    invalid_filter_route = respx_mock.post(urls["invalid_filter"]).mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "errors": [
+                    {
+                        "code": "invalid_parameters",
+                        "message": "filter_query must be an array of blocks with criteria",
+                    }
+                ]
+            },
+        )
+    )
+    pagination_route = respx_mock.post(urls["pagination"]).mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "errors": [{"code": "invalid_parameters", "message": "Invalid ticket pagination"}]
+            },
+        )
+    )
+    unauthorized_route = respx_mock.post(urls["unauthorized"]).mock(
+        return_value=httpx.Response(
+            401,
+            json={
+                "errors": [
+                    {
+                        "code": "authentication_failed",
+                        "message": "Access token is missing in the request",
+                    }
+                ]
+            },
+        )
+    )
+    forbidden_route = respx_mock.post(urls["forbidden"]).mock(
+        return_value=httpx.Response(
+            403,
+            json={"errors": [{"code": "action_forbidden", "message": "Forbidden"}]},
+        )
+    )
+    missing_route = respx_mock.post(urls["missing"]).mock(
+        return_value=httpx.Response(
+            404,
+            json={
+                "errors": [
+                    {
+                        "code": "not_found",
+                        "field": "id",
+                        "value": None,
+                        "message": "Couldn't find Ticket",
+                    }
+                ]
+            },
+        )
+    )
+    errors_route = respx_mock.post(urls["errors"]).mock(
+        return_value=httpx.Response(
+            200,
+            json={"errors": ["Something went wrong. Please try again later."]},
+        )
+    )
+
+    with pytest.raises(BadRequestError) as invalid_filter:
+        run(client.tickets.search("bad", page=1))  # type: ignore[arg-type]
+    assert invalid_filter.value.status == 400
+    assert invalid_filter.value.code == "invalid_parameters"
+    assert invalid_filter.value.message == "filter_query must be an array of blocks with criteria"
+    with pytest.raises(BadRequestError) as pagination:
+        run(client.tickets.search([], page=0))
+    assert pagination.value.status == 400
+    assert pagination.value.code == "invalid_parameters"
+    assert pagination.value.message == "Invalid ticket pagination"
+    with pytest.raises(AuthenticationError) as unauthorized:
+        run(client.tickets.search([], order="desc"))
+    assert unauthorized.value.status == 401
+    assert unauthorized.value.code == "authentication_failed"
+    assert unauthorized.value.message == "Access token is missing in the request"
+    with pytest.raises(PermissionError) as forbidden:
+        run(client.tickets.search([], order="asc"))
+    assert forbidden.value.status == 403
+    assert forbidden.value.code == "action_forbidden"
+    assert forbidden.value.message == "Forbidden"
+    with pytest.raises(NotFoundError) as missing:
+        run(client.tickets.search([], per_page=1))
+    assert missing.value.status == 404
+    assert missing.value.code == "not_found"
+    assert missing.value.message == "Couldn't find Ticket"
+    with pytest.raises(UnprocessableEntityError) as errors:
+        run(client.tickets.search([], per_page=2))
+    assert errors.value.status == 200
+    assert errors.value.message == "Something went wrong. Please try again later."
+
+    assert invalid_filter_route.calls[0].request.content == b'{"filter_query":"bad"}'
+    assert invalid_filter_route.calls[0].request.method == "POST"
+    assert pagination_route.calls[0].request.content == b'{"filter_query":[]}'
+    assert unauthorized_route.calls[0].request.content == b'{"filter_query":[]}'
+    assert forbidden_route.calls[0].request.content == b'{"filter_query":[]}'
+    assert missing_route.calls[0].request.content == b'{"filter_query":[]}'
+    assert errors_route.calls[0].request.content == b'{"filter_query":[]}'
+    assert len(respx_mock.calls) == 6
+    assert all(call.request.method == "POST" for call in respx_mock.calls)

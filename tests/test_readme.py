@@ -181,8 +181,10 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "ticket_states.list",
         "tickets.list",
         "tickets.find",
+        "tickets.search",
         "read_tickets",
         "archived=True",
+        "145 operations and 472 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -321,26 +323,64 @@ def test_readme_auto_paging_examples_fetch_both_pages(
     assert second_route.call_count == 1
 
 
-@pytest.mark.parametrize("heading", ["Sync search example", "Async search example"])
+@pytest.mark.parametrize(
+    ("heading", "records_key", "initial_url", "next_url", "foreign_next", "expected_filters"),
+    [
+        (
+            "Sync search example",
+            "conversations",
+            "https://api.getgist.com/conversations/search?per_page=50",
+            "https://api.getgist.com/conversations/search?page=2&per_page=50",
+            "https://foreign.example/conversations/search?page=2&per_page=50",
+            [{"criteria": [{"key": "state", "operator": "=", "value": "open"}]}],
+        ),
+        (
+            "Async search example",
+            "conversations",
+            "https://api.getgist.com/conversations/search?per_page=50",
+            "https://api.getgist.com/conversations/search?page=2&per_page=50",
+            "https://foreign.example/conversations/search?page=2&per_page=50",
+            [{"criteria": [{"key": "state", "operator": "=", "value": "open"}]}],
+        ),
+        (
+            "Sync ticket search example",
+            "tickets",
+            "https://api.getgist.com/tickets/search?per_page=50",
+            "https://api.getgist.com/tickets/search?page=2&per_page=50",
+            "https://foreign.example/tickets/search?page=2&per_page=50",
+            [{"criteria": [{"key": "kind", "operator": "=", "value": "internal"}]}],
+        ),
+        (
+            "Async ticket search example",
+            "tickets",
+            "https://api.getgist.com/tickets/search?per_page=50",
+            "https://api.getgist.com/tickets/search?page=2&per_page=50",
+            "https://foreign.example/tickets/search?page=2&per_page=50",
+            [{"criteria": [{"key": "kind", "operator": "=", "value": "internal"}]}],
+        ),
+    ],
+)
 def test_readme_search_examples_repost_body_and_stay_on_configured_origin(
-    monkeypatch: pytest.MonkeyPatch, heading: str
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+    records_key: str,
+    initial_url: str,
+    next_url: str,
+    foreign_next: str,
+    expected_filters: list[dict[str, Any]],
 ) -> None:
     monkeypatch.setenv("GIST_API_KEY", TOKEN)
     block = extract_example(readme_text(), heading)
-    initial_url = "https://api.getgist.com/conversations/search?per_page=50"
-    next_url = "https://api.getgist.com/conversations/search?page=2&per_page=50"
-    foreign_next = "https://foreign.example/conversations/search?page=2&per_page=50"
-    expected_filters = [{"criteria": [{"key": "state", "operator": "=", "value": "open"}]}]
 
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
         first_route = mock.post(initial_url).mock(
             return_value=httpx.Response(
                 200,
-                json={"conversations": [{"id": 1}], "pages": {"next": foreign_next}},
+                json={records_key: [{"id": 1}], "pages": {"next": foreign_next}},
             )
         )
         second_route = mock.post(next_url).mock(
-            return_value=httpx.Response(200, json={"conversations": [{"id": 2}], "pages": {}})
+            return_value=httpx.Response(200, json={records_key: [{"id": 2}], "pages": {}})
         )
         output = run_example(block)
 

@@ -83,7 +83,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
-Read-only API keys allow GET requests and `conversations.search` (`POST /conversations/search`); any other write raises `gist_api.PermissionError` (`403`). `gist_api.PermissionError` shadows the built-in exception name if imported directly.
+Read-only API keys pass the read-only guard for GET requests and allowlisted POST searches such as `conversations.search` and `tickets.search`; other writes raise `gist_api.PermissionError` (`403`). Endpoint-specific access checks still apply. `gist_api.PermissionError` shadows the built-in exception name if imported directly.
 
 The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`RateLimitError`); the client retries them as described under [Retries](#retries).
 
@@ -614,7 +614,50 @@ client.tickets.list(
 )
 ```
 
-`ticket_types.list`, `ticket_types.find`, `ticket_states.list`, `tickets.list` and `tickets.find` require the `read_tickets` OAuth scope or a workspace API key; read-only keys can read them. When tickets are unavailable for the workspace every ticket route returns `404` (`NotFoundError`). `ticket_types` and `ticket_states` are single-page lists with no `pages` metadata, and `ticket_states.list` includes archived states. `archived=True` selects archived ticket types only; the default lists active types. `tickets.list` returns a `List` (or `AsyncList`); an empty result comes back as `{"tickets": {}}` and an empty list, `per_page` defaults to 50 and is capped at 150, `sort` or `order_by` accepts `updated_at` or `created_at`, and `order` accepts `asc` or `desc`. Cursor pages return `pages["starting_after"]` and `pages["next"]`; `next_page()` and `auto_paging_iter()` follow `pages["next"]`, preserving opaque cursor suffixes (including `.bound`) and filters.
+`ticket_types.list`, `ticket_types.find`, `ticket_states.list`, `tickets.list`, `tickets.search` and `tickets.find` require the `read_tickets` OAuth scope or a workspace API key; the read-only guard permits their GET routes and `tickets.search`. When tickets are unavailable for the workspace every ticket route returns `404` (`NotFoundError`). `ticket_types` and `ticket_states` are single-page lists with no `pages` metadata, and `ticket_states.list` includes archived states. `archived=True` selects archived ticket types only; the default lists active types. `tickets.list` returns a `List` (or `AsyncList`); an empty result comes back as `{"tickets": {}}` and an empty list, `per_page` defaults to 50 and is capped at 150, `sort` or `order_by` accepts `updated_at` or `created_at`, and `order` accepts `asc` or `desc`. Cursor pages return `pages["starting_after"]` and `pages["next"]`; `next_page()` and `auto_paging_iter()` follow `pages["next"]`, preserving opaque cursor suffixes (including `.bound`) and filters. `tickets.search` is documented under [Ticket search](#ticket-search).
+
+### Ticket search
+
+`tickets.search(filter_query=None, **params)` sends `POST /tickets/search`. The JSON body always contains `filter_query`; `None` becomes `[]`. Paging (`page`, `per_page` up to 150, `order`, `order_by`, `starting_after`) and time filters (`created_since`, `updated_since` in Unix seconds) go in the query string. `next_page()` and `auto_paging_iter()` re-POST the exact original body snapshot to the link's path and query; they never switch to GET, preserve opaque cursor suffixes (including `.bound`) and query filters, and stop at an empty `{"tickets": {}}` response or a repeated next link. POST search is not retried after a 503.
+
+#### Sync ticket search example
+
+```python
+import os
+
+from gist_api import Client
+
+filters = [{"criteria": [{"key": "kind", "operator": "=", "value": "internal"}]}]
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    results = client.tickets.search(filters, per_page=50)
+    print([ticket["id"] for ticket in results])  # [1]
+    following = results.next_page()
+    if following is not None:
+        print([ticket["id"] for ticket in following])  # [2]
+```
+
+#### Async ticket search example
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient
+
+filters = [{"criteria": [{"key": "kind", "operator": "=", "value": "internal"}]}]
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        results = await client.tickets.search(filters, per_page=50)
+        print([ticket["id"] for ticket in results])  # [1]
+        following = await results.next_page()
+        if following is not None:
+            print([ticket["id"] for ticket in following])  # [2]
+
+
+asyncio.run(main())
+```
 
 ## Assets
 
@@ -836,7 +879,7 @@ All SDK errors inherit from `gist_api.Error`; local misuse arguments raise `Valu
 | `gist_api.ApiError` | any non-2xx | Base API error class; other statuses including 409, 413 and 3xx raise it directly. Exposes `status`, `headers` (lowercase keys), `body`, `errors` (only dictionary entries), `code` and `message`. |
 | `gist_api.BadRequestError` | 400 | |
 | `gist_api.AuthenticationError` | 401 | Invalid token, or an OAuth token on a resource it cannot access. |
-| `gist_api.PermissionError` | 403 | Also raised when a read-only API key attempts a write other than `conversations.search`. |
+| `gist_api.PermissionError` | 403 | Also raised when a read-only API key attempts a write outside the allowlisted searches such as `conversations.search` and `tickets.search`. |
 | `gist_api.NotFoundError` | 404 | |
 | `gist_api.UnprocessableEntityError` | 422, or 200 with `errors` | Also raised when the API answers HTTP 200 with an `errors` list instead of the expected record or list key (`status` stays 200). |
 | `gist_api.RateLimitError` | 429 | Adds `limit` and `reset_at` parsed from `X-RateLimit-Limit` and `X-RateLimit-Reset`; invalid or absent values yield `None`. `reset_at` is a timezone-aware UTC `datetime`. |
@@ -891,7 +934,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (144 operations and 470 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (145 operations and 472 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 
