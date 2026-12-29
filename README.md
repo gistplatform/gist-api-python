@@ -1,6 +1,6 @@
 # gist-sdk
 
-The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, news, file uploads and ecommerce.
+The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, news, file uploads and ecommerce.
 
 Install `gist-sdk` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
 
@@ -79,6 +79,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `events.list` | Yes |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
+| `ticket_types`, `ticket_states`, `tickets` | Yes, with the `read_tickets` scope |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -583,6 +584,38 @@ client.help_center.update_contents(remove=["collection_57"])
 
 Collection and Help Center contents require a workspace API key; OAuth tokens are rejected. Read-only keys can read contents but cannot update them. Reads return `items` and a `page` metadata object, and page links preserve `language`, `page` and `per_page`. Updates accept exactly one of `order`, `move` or `remove`; `position` is allowed only with `move`; entries are `article_N`/`collection_N` strings or `{"type": "article" | "collection", "id": N}` objects and are sent unchanged. Home accepts collections only. Updates return the whole `{"success": True}` body or raise `UnprocessableEntityError` with the flat API message for invalid combinations.
 
+## Tickets
+
+```python
+# Ticket definitions (single page; archived=True selects archived types)
+client.ticket_types.list()
+client.ticket_types.list(archived=True)
+client.ticket_types.find(7)
+client.ticket_types.find(7, archived=True)
+client.ticket_states.list()  # includes archived states
+
+# List and find tickets (kind: "customer" or "internal")
+tickets = client.tickets.list(
+    kind="internal", page=1, per_page=50, order_by="updated_at", order="desc"
+)
+for ticket in tickets:
+    print(ticket["title"])
+client.tickets.find(7)
+
+# Follow an opaque cursor (including ascending updated_at cursors with a .bound suffix)
+first = client.tickets.list(kind="internal", order_by="updated_at", order="asc", per_page=50)
+next_page = first.next_page()
+client.tickets.list(
+    kind="internal",
+    order_by="updated_at",
+    order="asc",
+    per_page=50,
+    starting_after=first.pages["starting_after"],
+)
+```
+
+`ticket_types.list`, `ticket_types.find`, `ticket_states.list`, `tickets.list` and `tickets.find` require the `read_tickets` OAuth scope or a workspace API key; read-only keys can read them. When tickets are unavailable for the workspace every ticket route returns `404` (`NotFoundError`). `ticket_types` and `ticket_states` are single-page lists with no `pages` metadata, and `ticket_states.list` includes archived states. `archived=True` selects archived ticket types only; the default lists active types. `tickets.list` returns a `List` (or `AsyncList`); an empty result comes back as `{"tickets": {}}` and an empty list, `per_page` defaults to 50 and is capped at 150, `sort` or `order_by` accepts `updated_at` or `created_at`, and `order` accepts `asc` or `desc`. Cursor pages return `pages["starting_after"]` and `pages["next"]`; `next_page()` and `auto_paging_iter()` follow `pages["next"]`, preserving opaque cursor suffixes (including `.bound`) and filters.
+
 ## Assets
 
 ```python
@@ -858,7 +891,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (139 operations and 460 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (144 operations and 470 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

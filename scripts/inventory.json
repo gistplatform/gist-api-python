@@ -138,7 +138,12 @@
     "collections.contents",
     "collections.update_contents",
     "help_center.contents",
-    "help_center.update_contents"
+    "help_center.update_contents",
+    "ticket_types.list",
+    "ticket_types.find",
+    "ticket_states.list",
+    "tickets.list",
+    "tickets.find"
   ],
   "cases": [
     "CORE-001",
@@ -600,6 +605,16 @@
     "RES-325",
     "RES-326",
     "RES-327",
-    "RES-328"
+    "RES-328",
+    "RES-329",
+    "RES-330",
+    "RES-331",
+    "RES-332",
+    "RES-333",
+    "RES-334",
+    "RES-335",
+    "RES-336",
+    "RES-337",
+    "RES-338"
   ]
 }

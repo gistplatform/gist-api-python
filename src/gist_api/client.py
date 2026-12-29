@@ -28,6 +28,9 @@ from .resources.subscription_types import AsyncSubscriptionTypes, SubscriptionTy
 from .resources.tags import AsyncTags, Tags
 from .resources.teammates import AsyncTeammates, Teammates
 from .resources.teams import AsyncTeams, Teams
+from .resources.ticket_states import AsyncTicketStates, TicketStates
+from .resources.ticket_types import AsyncTicketTypes, TicketTypes
+from .resources.tickets import AsyncTickets, Tickets
 from .transport import AsyncTransport, Transport
 
 
@@ -64,6 +67,9 @@ class Client:
         self.collections = Collections(self._transport)
         self.help_center = HelpCenter(self._transport)
         self.article_redirects = ArticleRedirects(self._transport)
+        self.ticket_types = TicketTypes(self._transport)
+        self.ticket_states = TicketStates(self._transport)
+        self.tickets = Tickets(self._transport)
         self.assets = Assets(self._transport)
         self.articles = Articles(self._transport)
         self.conversations = Conversations(self._transport)
@@ -140,6 +146,9 @@ class AsyncClient:
         self.collections = AsyncCollections(self._transport)
         self.help_center = AsyncHelpCenter(self._transport)
         self.article_redirects = AsyncArticleRedirects(self._transport)
+        self.ticket_types = AsyncTicketTypes(self._transport)
+        self.ticket_states = AsyncTicketStates(self._transport)
+        self.tickets = AsyncTickets(self._transport)
         self.assets = AsyncAssets(self._transport)
         self.articles = AsyncArticles(self._transport)
         self.conversations = AsyncConversations(self._transport)

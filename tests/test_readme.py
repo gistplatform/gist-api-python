@@ -40,6 +40,7 @@ REQUIRED_HEADINGS = (
     "Articles and collections",
     "Article redirects",
     "Collection and help center contents",
+    "Tickets",
     "Assets",
     "News",
     "Ecommerce",
@@ -175,6 +176,13 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "collections.update_contents",
         "help_center.contents",
         "help_center.update_contents",
+        "ticket_types.list",
+        "ticket_types.find",
+        "ticket_states.list",
+        "tickets.list",
+        "tickets.find",
+        "read_tickets",
+        "archived=True",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
