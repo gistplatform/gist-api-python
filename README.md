@@ -1085,6 +1085,7 @@ Choose one linking or creation example for your provider. Replace the sample IDs
 ```python
 import os
 import time
+import uuid
 
 from gist_api import ApiError, Client
 
@@ -1175,13 +1176,13 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
     remaining = client.idea_issues.unlink(42, 7, confirm=True)
     print("remaining:", [issue["identifier"] for issue in remaining["issues"]])
 
-    # Status events use the linked provider application's OAuth client, not a workspace key.
+    # Link 8 belongs to the external provider. Use its application's OAuth grant.
     # Reuse the same caller-owned delivery_id and timestamp when repeating a delivery.
     with Client(access_token=os.environ["GIST_PROVIDER_OAUTH_TOKEN"]) as provider_client:
         accepted = provider_client.idea_issues.status_event(
             42,
-            7,
-            delivery_id="123e4567-e89b-12d3-a456-426614174000",
+            8,
+            delivery_id=str(uuid.uuid4()),
             timestamp=int(time.time()),
             external_id="ext-7",
             state_type="completed",
@@ -1212,6 +1213,7 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
 import asyncio
 import os
 import time
+import uuid
 
 from gist_api import ApiError, AsyncClient
 
@@ -1304,15 +1306,15 @@ async def main() -> None:
         remaining = await client.idea_issues.unlink(42, 7, confirm=True)
         print("remaining:", [issue["identifier"] for issue in remaining["issues"]])
 
-        # Status events use the linked provider application's OAuth client, not a workspace key.
+        # Link 8 belongs to the external provider. Use its application's OAuth grant.
         # Reuse the same caller-owned delivery_id and timestamp when repeating a delivery.
         async with AsyncClient(
             access_token=os.environ["GIST_PROVIDER_OAUTH_TOKEN"]
         ) as provider_client:
             accepted = await provider_client.idea_issues.status_event(
                 42,
-                7,
-                delivery_id="123e4567-e89b-12d3-a456-426614174000",
+                8,
+                delivery_id=str(uuid.uuid4()),
                 timestamp=int(time.time()),
                 external_id="ext-7",
                 state_type="completed",

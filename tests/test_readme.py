@@ -52,7 +52,13 @@ IDEA_CONFLICT = {
 IDEA_ISSUES_LIST = {
     "issues": [
         {"id": 7, "provider": "linear", "identifier": "ENG-7", "state": "In Progress"},
-        {"id": 8, "provider": "app-27", "identifier": "ENG-7", "state": "Open"},
+        {
+            "id": 8,
+            "provider": "app-27",
+            "external_id": "ext-7",
+            "identifier": "ENG-7",
+            "state": "Open",
+        },
         {"id": 9, "provider": "github", "identifier": "acme/widgets#8", "state": "Open"},
         {"id": 10, "provider": "jira", "identifier": "ENG-7", "state": "Open"},
     ],
@@ -946,6 +952,7 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
 ) -> None:
     monkeypatch.setenv("GIST_API_KEY", TOKEN)
     monkeypatch.setenv("GIST_PROVIDER_OAUTH_TOKEN", PROVIDER_TOKEN)
+    monkeypatch.setattr("uuid.uuid4", lambda: "123e4567-e89b-12d3-a456-426614174000")
     monkeypatch.setattr("time.time", lambda: 1800000000)
     block = extract_example(readme_text(), heading)
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
@@ -968,7 +975,7 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
         unlink_route = mock.delete("https://api.getgist.com/ideas/42/issues/7").mock(
             return_value=httpx.Response(200, json=IDEA_ISSUES_LIST)
         )
-        status_route = mock.post("https://api.getgist.com/ideas/42/issues/7/status").mock(
+        status_route = mock.post("https://api.getgist.com/ideas/42/issues/8/status").mock(
             return_value=httpx.Response(200, json={"accepted": True, "detail": "kept"})
         )
         output = run_example(block)
