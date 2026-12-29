@@ -79,7 +79,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `events.list` | Yes |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
-| `ticket_types`, `ticket_states`, `tickets` | Yes, with the `read_tickets` scope |
+| `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment and status; customer `tickets.create` also needs `write_conversations`) |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -622,9 +622,28 @@ client.tickets.create(
 )
 client.conversations.convert_to_ticket(42, ticket_type_id=9, title="Charged twice")
 client.tickets.update(7, title="Recount", skip_notifications=False)
+
+# Read private notes on an internal ticket (read_tickets or read-only key)
+notes = client.tickets.messages(7, page=1, per_page=50, order_by="created_at", order="desc")
+for note in notes:
+    print(note["author"]["type"], note["body"])
+notes.next_page()
+
+# Add a private note (actor required; replies are rejected; never posts to the conversation)
+client.tickets.add_note(7, teammate_id=5, body="Stock checked", message_type="note")
+client.tickets.add_note(7, from_={"type": "bot"}, body="Automated stock check")
+
+# Assign to a teammate or team, or clear the assignment with None
+client.tickets.assign(7, assignee_id=5, from_={"type": "bot"})
+client.tickets.assign(7, assignee_id=9, assignee_type="team")
+client.tickets.assign(7, assignee_id=None)
+
+# Change state; snoozing needs a future Unix timestamp
+client.tickets.change_status(7, state="snoozed", snooze_until=1800000000, email="ada@example.com")
+client.tickets.change_status(7, state="closed", from_={"type": "bot"})
 ```
 
-`ticket_types.list`, `ticket_types.find`, `ticket_states.list`, `tickets.list`, `tickets.search` and `tickets.find` require the `read_tickets` OAuth scope or a workspace API key; the read-only guard permits their GET routes and `tickets.search`. When tickets are unavailable for the workspace every ticket route returns `404` (`NotFoundError`). `ticket_types` and `ticket_states` are single-page lists with no `pages` metadata, and `ticket_states.list` includes archived states. `archived=True` selects archived ticket types only; the default lists active types. `tickets.list` returns a `List` (or `AsyncList`); an empty result comes back as `{"tickets": {}}` and an empty list, `per_page` defaults to 50 and is capped at 150, `sort` or `order_by` accepts `updated_at` or `created_at`, and `order` accepts `asc` or `desc`. Cursor pages return `pages["starting_after"]` and `pages["next"]`; `next_page()` and `auto_paging_iter()` follow `pages["next"]`, preserving opaque cursor suffixes (including `.bound`) and filters. `tickets.search` is documented under [Ticket search](#ticket-search).
+`ticket_types.list`, `ticket_types.find`, `ticket_states.list`, `tickets.list`, `tickets.search`, `tickets.find` and `tickets.messages` require the `read_tickets` OAuth scope or a workspace API key; the read-only guard permits their GET routes and `tickets.search`, and read-only keys may list private notes. When tickets are unavailable for the workspace every ticket route returns `404` (`NotFoundError`). `ticket_types` and `ticket_states` are single-page lists with no `pages` metadata, and `ticket_states.list` includes archived states. `archived=True` selects archived ticket types only; the default lists active types. `tickets.list` returns a `List` (or `AsyncList`); an empty result comes back as `{"tickets": {}}` and an empty list, `per_page` defaults to 50 and is capped at 150, `sort` or `order_by` accepts `updated_at` or `created_at`, and `order` accepts `asc` or `desc`. Cursor pages return `pages["starting_after"]` and `pages["next"]`; `next_page()` and `auto_paging_iter()` follow `pages["next"]`, preserving opaque cursor suffixes (including `.bound`) and filters. `tickets.search` is documented under [Ticket search](#ticket-search). Private notes, assignment and status are documented under [Ticket private activity](#ticket-private-activity).
 
 ### Ticket search
 
@@ -701,9 +720,7 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
     )
     print(internal["team_assigned_id"])  # None
 
-    converted = client.conversations.convert_to_ticket(
-        42, ticket_type_id=9, title="Charged twice"
-    )
+    converted = client.conversations.convert_to_ticket(42, ticket_type_id=9, title="Charged twice")
     print(converted["id"])  # 8
 
     updated = client.tickets.update(
@@ -768,6 +785,82 @@ async def main() -> None:
             await client.conversations.convert_to_ticket(42, ticket_type_id=9)
         except ApiError as error:
             print(error.status, json.loads(error.body)["ticket"]["id"])  # 409 8
+
+
+asyncio.run(main())
+```
+
+### Ticket private activity
+
+`tickets.messages(ticket_id, **filters)` sends `GET /tickets/{ticket_id}/messages` and returns a `List` (or `AsyncList`) of private notes. It accepts paging filters (`page`, `per_page` up to 150, `order_by` or `sort` for `created_at` or `updated_at`, `order` `asc` or `desc`, and opaque `starting_after`). Empty results return `{"messages": [], "pages": {}}` and an empty page; `next_page()` and `auto_paging_iter()` follow `pages["next"]` via GET, preserving query filters and opaque cursor suffixes (including `.bound`).
+
+`tickets.add_note(ticket_id, attrs)` posts `POST /tickets/{ticket_id}/messages` and unwraps the `message` envelope; `tickets.assign(ticket_id, attrs)` patches `PATCH /tickets/{ticket_id}/assign` and `tickets.change_status(ticket_id, attrs)` patches `PATCH /tickets/{ticket_id}/status`, both unwrapping the `ticket` envelope. They require the `write_tickets` OAuth scope or a full workspace API key, and read-only keys raise `PermissionError` (`403`). `tickets.add_note` requires an actor (`teammate_id`, `email`, or `from_` mapped to `from` with bot/teammate identity) and a `body`; `message_type` defaults to `"note"` and any other value (including `"reply"`) is rejected by the API with `422` code `internal_ticket_notes_only`; the SDK never posts to the conversation. `tickets.assign` takes `assignee_id` (`None` clears teammate and team assignment), optional `assignee_type` (`"team"` for a team) and optional actor fields. `tickets.change_status` requires `state` (`"open"`, `"closed"` or `"snoozed"`) and a future Unix timestamp `snooze_until` when snoozed, preserving `snoozed_until`. These routes act on internal tickets only; a customer ticket raises `UnprocessableEntityError` (`422`, `use_conversation`) and the SDK makes no conversation request. Writes are never retried after an uncertain delivery, read timeout, reset or `5xx`, while `429` and GET transient failures follow [Retries](#retries). Invalid `ticket_id` values and non-mapping attributes fail locally before any request.
+
+#### Sync ticket private activity example
+
+```python
+import os
+
+from gist_api import Client, UnprocessableEntityError
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    notes = client.tickets.messages(7, page=2, per_page=50, order_by="created_at", order="desc")
+    print([note["id"] for note in notes])  # [21]
+
+    note = client.tickets.add_note(7, teammate_id=5, body="Stock checked", message_type="note")
+    print(note["id"], note["author"]["type"])  # 21 teammate
+
+    assigned = client.tickets.assign(7, assignee_id=9, assignee_type="team")
+    print(assigned["team_assigned_id"])  # 9
+    assigned = client.tickets.assign(7, assignee_id=None)
+    print(assigned["team_assigned_id"])  # None
+
+    snoozed = client.tickets.change_status(
+        7, state="snoozed", snooze_until=1800000000, email="ada@example.com"
+    )
+    print(snoozed["snoozed_until"])  # 1800000000
+
+    try:
+        client.tickets.change_status(8, state="closed", teammate_id=5)
+    except UnprocessableEntityError as error:
+        print(error.status, error.code)  # 422 use_conversation
+```
+
+#### Async ticket private activity example
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient, UnprocessableEntityError
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        notes = await client.tickets.messages(
+            7, page=2, per_page=50, order_by="created_at", order="desc"
+        )
+        print([note["id"] for note in notes])  # [21]
+
+        note = await client.tickets.add_note(
+            7, teammate_id=5, body="Stock checked", message_type="note"
+        )
+        print(note["id"], note["author"]["type"])  # 21 teammate
+
+        assigned = await client.tickets.assign(7, assignee_id=9, assignee_type="team")
+        print(assigned["team_assigned_id"])  # 9
+        assigned = await client.tickets.assign(7, assignee_id=None)
+        print(assigned["team_assigned_id"])  # None
+
+        snoozed = await client.tickets.change_status(
+            7, state="snoozed", snooze_until=1800000000, email="ada@example.com"
+        )
+        print(snoozed["snoozed_until"])  # 1800000000
+
+        try:
+            await client.tickets.change_status(8, state="closed", teammate_id=5)
+        except UnprocessableEntityError as error:
+            print(error.status, error.code)  # 422 use_conversation
 
 
 asyncio.run(main())
@@ -1048,7 +1141,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (148 operations and 478 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (152 operations and 486 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

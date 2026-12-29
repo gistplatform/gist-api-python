@@ -97,12 +97,12 @@ def test_real_inventory_is_complete_and_unique() -> None:
     assert list(inventory.cases) == cases
     assert operations == list(parity.EXPECTED_OPERATIONS)
     assert cases == list(parity.EXPECTED_CASES)
-    assert len(operations) == 148
-    assert len(set(operations)) == 148
-    assert len(cases) == 478
-    assert len(set(cases)) == 478
+    assert len(operations) == 152
+    assert len(set(operations)) == 152
+    assert len(cases) == 486
+    assert len(set(cases)) == 486
     expected_cases = [f"CORE-{index:03d}" for index in range(1, 133)]
-    expected_cases += [f"RES-{index:03d}" for index in range(1, 347)]
+    expected_cases += [f"RES-{index:03d}" for index in range(1, 355)]
     assert set(cases) == set(expected_cases)
     assert {
         "client.token_info",
@@ -128,6 +128,10 @@ def test_real_inventory_is_complete_and_unique() -> None:
         "tickets.create",
         "conversations.convert_to_ticket",
         "tickets.update",
+        "tickets.messages",
+        "tickets.add_note",
+        "tickets.assign",
+        "tickets.change_status",
     } <= set(operations)
 
 
@@ -144,8 +148,8 @@ def test_cli_standalone_real_inventory() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     output = result.stdout
     assert "PARITY OK" in output
-    assert "operations=148/148 sync, 148/148 async" in output
-    assert "cases=478/478 sync, 478/478 async" in output
+    assert "operations=152/152 sync, 152/152 async" in output
+    assert "cases=486/486 sync, 486/486 async" in output
     assert (
         "client.token_info | sync=gist_api.client.Client.token_info | "
         "async=gist_api.client.AsyncClient.token_info |"
@@ -279,6 +283,26 @@ def test_cli_standalone_real_inventory() -> None:
         "async=gist_api.resources.tickets.AsyncTickets.update |"
     ) in output
     assert (
+        "tickets.messages | "
+        "sync=gist_api.resources.tickets.Tickets.messages | "
+        "async=gist_api.resources.tickets.AsyncTickets.messages |"
+    ) in output
+    assert (
+        "tickets.add_note | "
+        "sync=gist_api.resources.tickets.Tickets.add_note | "
+        "async=gist_api.resources.tickets.AsyncTickets.add_note |"
+    ) in output
+    assert (
+        "tickets.assign | "
+        "sync=gist_api.resources.tickets.Tickets.assign | "
+        "async=gist_api.resources.tickets.AsyncTickets.assign |"
+    ) in output
+    assert (
+        "tickets.change_status | "
+        "sync=gist_api.resources.tickets.Tickets.change_status | "
+        "async=gist_api.resources.tickets.AsyncTickets.change_status |"
+    ) in output
+    assert (
         "tests/test_tickets.py::"
         "test_tickets_create_posts_customer_ticket_with_contact_message_actor_and_fields[sync]"
     ) in output
@@ -329,6 +353,27 @@ def test_cli_standalone_real_inventory() -> None:
         "tests/test_tickets.py::"
         "test_tickets_find_raises_not_found_when_workspace_or_ticket_is_unavailable[async]"
     ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_messages_requests_notes_with_paging_filters_and_returns_messages_list[sync]"
+    ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_messages_preserves_cursor_order_and_returns_empty_messages_array_page[async]"
+    ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_add_note_accepts_bot_and_email_actors_and_rejects_public_reply[sync]"
+    ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_assign_assigns_team_and_clears_assignment_with_explicit_null[async]"
+    ) in output
+    assert (
+        "tests/test_tickets.py::"
+        "test_tickets_change_status_snoozes_until_explicit_timestamp_and_surfaces_customer_refusal"
+        "[sync]"
+    ) in output
 
 
 def test_contract_parses_to_checked_in_inventory() -> None:
@@ -367,11 +412,11 @@ def test_duplicate_contract_entries_rejected(
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
-        ("missing_operation", "missing operations: tickets.update"),
+        ("missing_operation", "missing operations: tickets.change_status"),
         ("stale_operation", "unexpected operations: help_center.search"),
         ("reordered_operations", "operation order differs from expected inventory"),
-        ("missing_case", "missing cases: RES-346"),
-        ("extra_case", "unexpected cases: RES-347"),
+        ("missing_case", "missing cases: RES-354"),
+        ("extra_case", "unexpected cases: RES-355"),
         ("reordered_cases", "case order differs from expected inventory"),
     ],
 )
@@ -389,7 +434,7 @@ def test_inventory_rejects_missing_stale_or_reordered_entries(
     elif mutate == "missing_case":
         cases = cases[:-1]
     elif mutate == "extra_case":
-        cases = cases + ["RES-347"]
+        cases = cases + ["RES-355"]
     else:
         cases = [cases[1], cases[0], *cases[2:]]
     path = tmp_path / f"{mutate}.json"
@@ -550,7 +595,7 @@ def test_unexecuted_async_case_rejected() -> None:
     inventory = parity.load_inventory()
     records = synthetic_records(parity, inventory)
     records = [
-        record for record in records if not (record.mode == "async" and "RES-346" in record.cases)
+        record for record in records if not (record.mode == "async" and "RES-354" in record.cases)
     ]
 
     with pytest.raises(parity.ParityError) as caught:
@@ -558,7 +603,7 @@ def test_unexecuted_async_case_rejected() -> None:
 
     message = str(caught.value)
     assert "uncovered case in async" in message
-    assert "RES-346" in message
+    assert "RES-354" in message
 
 
 def test_missing_async_article_redirect_binding_rejected(
@@ -661,6 +706,34 @@ def test_missing_async_ticket_write_binding_rejected(
     resource_class = getattr(modules[module_name], class_name)
 
     monkeypatch.delattr(resource_class, method)
+    discovered = parity.discover_clients()
+
+    with pytest.raises(parity.ParityError) as caught:
+        parity.validate_discovery(parity.load_inventory(), discovered)
+
+    message = str(caught.value)
+    assert "missing async operation" in message
+    assert operation in message
+
+
+@pytest.mark.parametrize(
+    ("method", "operation"),
+    [
+        ("messages", "tickets.messages"),
+        ("add_note", "tickets.add_note"),
+        ("assign", "tickets.assign"),
+        ("change_status", "tickets.change_status"),
+    ],
+)
+def test_missing_async_ticket_private_binding_rejected(
+    method: str,
+    operation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parity = load_parity()
+    from gist_api.resources import tickets
+
+    monkeypatch.delattr(tickets.AsyncTickets, method)
     discovered = parity.discover_clients()
 
     with pytest.raises(parity.ParityError) as caught:

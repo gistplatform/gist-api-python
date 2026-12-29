@@ -66,6 +66,65 @@ class Tickets(BaseResource):
             ),
         )
 
+    def messages(self, ticket_id: str | int, /, **params: Any) -> List:
+        ticket = require_id(ticket_id, "ticket_id")
+        return self._list(
+            path("tickets", ticket, "messages"),
+            "messages",
+            query=params,
+        )
+
+    def add_note(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            self._post(
+                path("tickets", ticket, "messages"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="message",
+            ),
+        )
+
+    def assign(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            self._patch(
+                path("tickets", ticket, "assign"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    def change_status(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            self._patch(
+                path("tickets", ticket, "status"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
 
 class AsyncTickets(AsyncBaseResource):
     async def list(self, **params: Any) -> AsyncList:
@@ -113,6 +172,65 @@ class AsyncTickets(AsyncBaseResource):
             dict[str, Any],
             await self._patch(
                 path("tickets", ticket),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    async def messages(self, ticket_id: str | int, /, **params: Any) -> AsyncList:
+        ticket = require_id(ticket_id, "ticket_id")
+        return await self._list(
+            path("tickets", ticket, "messages"),
+            "messages",
+            query=params,
+        )
+
+    async def add_note(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            await self._post(
+                path("tickets", ticket, "messages"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="message",
+            ),
+        )
+
+    async def assign(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            await self._patch(
+                path("tickets", ticket, "assign"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
+    async def change_status(
+        self,
+        ticket_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        ticket = require_id(ticket_id, "ticket_id")
+        return cast(
+            dict[str, Any],
+            await self._patch(
+                path("tickets", ticket, "status"),
                 merge_attributes(attrs, kwargs, sender=True),
                 envelope="ticket",
             ),

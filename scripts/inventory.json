@@ -147,7 +147,11 @@
     "tickets.search",
     "tickets.create",
     "conversations.convert_to_ticket",
-    "tickets.update"
+    "tickets.update",
+    "tickets.messages",
+    "tickets.add_note",
+    "tickets.assign",
+    "tickets.change_status"
   ],
   "cases": [
     "CORE-001",
@@ -627,6 +631,14 @@
     "RES-343",
     "RES-344",
     "RES-345",
-    "RES-346"
+    "RES-346",
+    "RES-347",
+    "RES-348",
+    "RES-349",
+    "RES-350",
+    "RES-351",
+    "RES-352",
+    "RES-353",
+    "RES-354"
   ]
 }

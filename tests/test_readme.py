@@ -185,12 +185,18 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "tickets.create",
         "conversations.convert_to_ticket",
         "tickets.update",
+        "tickets.messages",
+        "tickets.add_note",
+        "tickets.assign",
+        "tickets.change_status",
+        "internal_ticket_notes_only",
+        "use_conversation",
         "read_tickets",
         "write_tickets",
         "write_conversations",
         "skip_notifications=False",
         "archived=True",
-        "148 operations and 478 contract cases",
+        "152 operations and 486 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -477,6 +483,114 @@ def test_readme_ticket_write_examples_create_convert_update_and_show_conflict(
         "fields": {"14": "Billing", "17": False},
         "skip_notifications": False,
     }
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync ticket private activity example", "Async ticket private activity example"],
+)
+def test_readme_ticket_private_activity_examples_read_notes_assign_and_change_status(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    note = {
+        "id": 21,
+        "ticket_id": 7,
+        "message_type": "note",
+        "author": {"type": "teammate", "id": 5, "email": "ada@example.com"},
+        "body": "Stock checked",
+    }
+    team_ticket = {"id": 7, "team_assigned_id": 9, "teammate_assigned_id": None}
+    unassigned = {"id": 7, "team_assigned_id": None, "teammate_assigned_id": None}
+    snoozed = {"id": 7, "state": "snoozed", "snoozed_until": 1800000000}
+    refusal = {
+        "errors": [
+            {
+                "code": "use_conversation",
+                "message": "Use the conversation for this customer ticket.",
+            }
+        ]
+    }
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        messages_route = mock.get(
+            "https://api.getgist.com/tickets/7/messages"
+            "?page=2&per_page=50&order_by=created_at&order=desc"
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json={"messages": [note], "pages": {}},
+            )
+        )
+        note_route = mock.post("https://api.getgist.com/tickets/7/messages").mock(
+            return_value=httpx.Response(200, json={"message": note})
+        )
+        assign_route = mock.patch("https://api.getgist.com/tickets/7/assign").mock(
+            side_effect=[
+                httpx.Response(200, json={"ticket": team_ticket}),
+                httpx.Response(200, json={"ticket": unassigned}),
+            ]
+        )
+        status_route = mock.patch("https://api.getgist.com/tickets/7/status").mock(
+            return_value=httpx.Response(200, json={"ticket": snoozed})
+        )
+        customer_status_route = mock.patch("https://api.getgist.com/tickets/8/status").mock(
+            return_value=httpx.Response(422, json=refusal)
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == [
+        "[21]",
+        "21 teammate",
+        "9",
+        "None",
+        "1800000000",
+        "422 use_conversation",
+    ]
+    assert messages_route.call_count == 1
+    assert note_route.call_count == 1
+    assert assign_route.call_count == 2
+    assert status_route.call_count == 1
+    assert customer_status_route.call_count == 1
+    requests = [
+        call.request
+        for route in (
+            messages_route,
+            note_route,
+            assign_route,
+            status_route,
+            customer_status_route,
+        )
+        for call in route.calls
+    ]
+    assert all(request.headers["authorization"] == f"Bearer {TOKEN}" for request in requests)
+    assert messages_route.calls[0].request.method == "GET"
+    assert messages_route.calls[0].request.content == b""
+    assert "content-type" not in messages_route.calls[0].request.headers
+    assert note_route.calls[0].request.method == "POST"
+    assert assign_route.calls[0].request.method == "PATCH"
+    assert status_route.calls[0].request.method == "PATCH"
+    assert json.loads(note_route.calls[0].request.content) == {
+        "teammate_id": 5,
+        "body": "Stock checked",
+        "message_type": "note",
+    }
+    assert json.loads(assign_route.calls[0].request.content) == {
+        "assignee_id": 9,
+        "assignee_type": "team",
+    }
+    assert json.loads(assign_route.calls[1].request.content) == {"assignee_id": None}
+    assert json.loads(status_route.calls[0].request.content) == {
+        "state": "snoozed",
+        "snooze_until": 1800000000,
+        "email": "ada@example.com",
+    }
+    assert json.loads(customer_status_route.calls[0].request.content) == {
+        "state": "closed",
+        "teammate_id": 5,
+    }
+    assert all("/conversations/" not in str(request.url) for request in requests)
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:
