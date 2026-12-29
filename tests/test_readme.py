@@ -1648,7 +1648,7 @@ def test_readme_private_posts_examples_run_both_modes(
 def run_posts_publication_example(
     monkeypatch: pytest.MonkeyPatch,
     heading: str,
-    answers: tuple[str, str],
+    answers: tuple[str, str, str],
     publish_response: httpx.Response | None = None,
     change_response: httpx.Response | None = None,
 ) -> tuple[str, Any, Any, Any, Any, Any, list[str]]:
@@ -1728,23 +1728,23 @@ def test_readme_posts_publication_examples_decline_without_publishing(
     heading: str,
 ) -> None:
     output, preview_route, publish_route, unpublish_route, status_route, change_route, prompts = (
-        run_posts_publication_example(monkeypatch, heading, ("", ""))
+        run_posts_publication_example(monkeypatch, heading, ("", "", ""))
     )
 
     assert output.splitlines() == [
         POST_PREVIEW_OUTPUT,
         "Declined; no publication submitted.",
-        "unpublished: unpublished 5",
+        "Declined; no unpublish submitted.",
         STATUS_PREVIEW_OUTPUT,
         "Declined; no status change submitted.",
     ]
     assert TOKEN not in output
     assert "post-preview-review-7" not in output
     assert "status-preview-review-8" not in output
-    assert len(prompts) == 2
+    assert len(prompts) == 3
     assert all("[y/N]" in prompt for prompt in prompts)
     _assert_publication_preview_requests(preview_route, status_route)
-    _assert_post_request(unpublish_route, "/posts/9/unpublish", {"version": 4})
+    assert unpublish_route.call_count == 0
     assert publish_route.call_count == 0
     assert change_route.call_count == 0
 
@@ -1758,24 +1758,24 @@ def test_readme_posts_publication_examples_require_separate_approvals(
     heading: str,
 ) -> None:
     output, preview_route, publish_route, unpublish_route, status_route, change_route, prompts = (
-        run_posts_publication_example(monkeypatch, heading, ("y", ""))
+        run_posts_publication_example(monkeypatch, heading, ("y", "", ""))
     )
 
     assert output.splitlines() == [
         POST_PREVIEW_OUTPUT,
         "published: published 3 planned",
-        "unpublished: unpublished 5",
+        "Declined; no unpublish submitted.",
         STATUS_PREVIEW_OUTPUT,
         "Declined; no status change submitted.",
     ]
-    assert len(prompts) == 2
+    assert len(prompts) == 3
     _assert_publication_preview_requests(preview_route, status_route)
     _assert_post_request(
         publish_route,
         "/posts/7/publish",
         {"version": 2, "status": "planned", "review": "post-preview-review-7"},
     )
-    _assert_post_request(unpublish_route, "/posts/9/unpublish", {"version": 4})
+    assert unpublish_route.call_count == 0
     assert change_route.call_count == 0
 
 
@@ -1788,7 +1788,7 @@ def test_readme_posts_publication_examples_approve_previewed_reviews(
     heading: str,
 ) -> None:
     output, preview_route, publish_route, unpublish_route, status_route, change_route, prompts = (
-        run_posts_publication_example(monkeypatch, heading, ("yes", "Y"))
+        run_posts_publication_example(monkeypatch, heading, ("yes", "y", "Y"))
     )
 
     assert output.splitlines() == [
@@ -1801,7 +1801,7 @@ def test_readme_posts_publication_examples_approve_previewed_reviews(
     assert TOKEN not in output
     assert "post-preview-review-7" not in output
     assert "status-preview-review-8" not in output
-    assert len(prompts) == 2
+    assert len(prompts) == 3
     _assert_publication_preview_requests(preview_route, status_route)
     _assert_post_request(
         publish_route,
@@ -1837,7 +1837,7 @@ def test_readme_posts_publication_examples_stop_on_stale_review_without_resubmit
         run_posts_publication_example(
             monkeypatch,
             heading,
-            ("y", "y"),
+            ("y", "y", "y"),
             publish_response=conflict,
             change_response=httpx.Response(409, json=README_PRIVATE_CONFLICT),
         )
@@ -1850,7 +1850,7 @@ def test_readme_posts_publication_examples_stop_on_stale_review_without_resubmit
         STATUS_PREVIEW_OUTPUT,
         STALE_REVIEW_OUTPUT,
     ]
-    assert len(prompts) == 2
+    assert len(prompts) == 3
     _assert_publication_preview_requests(preview_route, status_route)
     _assert_post_request(
         publish_route,

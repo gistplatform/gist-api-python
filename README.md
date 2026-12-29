@@ -1812,8 +1812,12 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
         print("Declined; no publication submitted.")
 
     # Unpublish an explicitly versioned post independently (version only).
-    unpublished = client.posts.unpublish(9, version=4)
-    print("unpublished:", unpublished["state"], unpublished["version"])
+    answer = input("Unpublish post 9 at version 4? [y/N]: ").strip().lower()
+    if answer in {"y", "yes"}:
+        unpublished = client.posts.unpublish(9, version=4)
+        print("unpublished:", unpublished["state"], unpublished["version"])
+    else:
+        print("Declined; no unpublish submitted.")
 
     # Preview a status change with explicit update_both false, inspect it, then apply separately.
     status_preview = client.posts.status_preview(8, version=4, status="planned", update_both=False)
@@ -1888,8 +1892,12 @@ async def main() -> None:
             print("Declined; no publication submitted.")
 
         # Unpublish an explicitly versioned post independently (version only).
-        unpublished = await client.posts.unpublish(9, version=4)
-        print("unpublished:", unpublished["state"], unpublished["version"])
+        answer = input("Unpublish post 9 at version 4? [y/N]: ").strip().lower()
+        if answer in {"y", "yes"}:
+            unpublished = await client.posts.unpublish(9, version=4)
+            print("unpublished:", unpublished["state"], unpublished["version"])
+        else:
+            print("Declined; no unpublish submitted.")
 
         # Preview a status change with explicit update_both false, inspect it, then apply separately.
         status_preview = await client.posts.status_preview(
