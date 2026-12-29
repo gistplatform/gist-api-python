@@ -178,7 +178,11 @@
     "boards.list",
     "boards.find",
     "roadmap.list",
-    "roadmap.find"
+    "roadmap.find",
+    "posts.list",
+    "posts.find",
+    "posts.create",
+    "posts.update"
   ],
   "cases": [
     "CORE-001",
@@ -720,6 +724,14 @@
     "RES-405",
     "RES-406",
     "RES-407",
-    "RES-408"
+    "RES-408",
+    "RES-409",
+    "RES-410",
+    "RES-411",
+    "RES-412",
+    "RES-413",
+    "RES-414",
+    "RES-415",
+    "RES-416"
   ]
 }

@@ -122,6 +122,41 @@ README_POST = {
     "votes": 12,
     "published_at": "2026-12-20T10:00:00.000Z",
 }
+README_PRIVATE_POST = {
+    "id": 7,
+    "idea_id": 42,
+    "state": "draft",
+    "version": 2,
+    "status": "planned",
+    "draft": {
+        "title": "Export filtered report",
+        "body_html": "<p>Download the selected rows.</p>",
+        "board_id": 3,
+        "assignee_id": 5,
+    },
+    "live": None,
+    "votes": 12,
+}
+README_PRIVATE_UPDATED = {
+    **README_PRIVATE_POST,
+    "version": 3,
+    "draft": {
+        "title": "Export filtered reports",
+        "body_html": "<p>Download the selected rows.</p>",
+        "board_id": 3,
+        "assignee_id": None,
+    },
+}
+README_PRIVATE_CONFLICT = {
+    "errors": [
+        {
+            "code": "not_valid",
+            "field": "post",
+            "value": None,
+            "message": "Feedback changed or already exists",
+        }
+    ]
+}
 
 REQUIRED_HEADINGS = (
     "Installation",
@@ -153,6 +188,7 @@ REQUIRED_HEADINGS = (
     "Idea issues",
     "Insights",
     "Boards and roadmap",
+    "Private posts",
     "Assets",
     "News",
     "Ecommerce",
@@ -328,6 +364,14 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "boards.find",
         "roadmap.list",
         "roadmap.find",
+        "posts.list",
+        "posts.find",
+        "posts.create",
+        "posts.update",
+        "private posts",
+        "Feedback access denied",
+        "This API key is read only",
+        "Couldn't find Post",
         "public post ID",
         "Couldn't find Public_roadmap",
         "same full key",
@@ -362,7 +406,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "skip_notifications=False",
         "archived=True",
         "update_both=False",
-        "179 operations and 540 contract cases",
+        "183 operations and 548 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -1434,6 +1478,103 @@ def test_readme_boards_and_roadmap_examples_run_both_modes(
         assert str(request.url) == url
         assert request.content == b""
         assert "content-type" not in request.headers
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync private posts example", "Async private posts example"],
+)
+def test_readme_private_posts_examples_run_both_modes(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    list_url = "https://api.getgist.com/posts?state=draft&idea_id=42&page=1&per_page=20"
+    find_url = "https://api.getgist.com/posts/7"
+    create_url = "https://api.getgist.com/posts"
+    update_url = "https://api.getgist.com/posts/7"
+    update_payload = {
+        "title": "Export filtered reports",
+        "body_html": "<p>Download the selected rows.</p>",
+        "board_id": 3,
+        "assignee_id": None,
+        "version": 2,
+    }
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        list_route = mock.get(list_url).mock(
+            return_value=httpx.Response(
+                200,
+                json={"posts": [README_PRIVATE_POST], "total_count": 1, "pages": {}},
+            )
+        )
+        find_route = mock.get(find_url).mock(
+            return_value=httpx.Response(200, json={"post": README_PRIVATE_POST})
+        )
+        create_route = mock.post(create_url).mock(
+            side_effect=[
+                httpx.Response(200, json={"post": README_PRIVATE_POST}),
+                httpx.Response(409, json=README_PRIVATE_CONFLICT),
+            ]
+        )
+        update_route = mock.patch(update_url).mock(
+            return_value=httpx.Response(200, json={"post": README_PRIVATE_UPDATED})
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == [
+        "post: 7 draft Export filtered report",
+        "posts next: False",
+        "found: draft 2 5",
+        "created: 7 42 draft",
+        "updated: 3 3 None",
+        "duplicate: not_valid",
+    ]
+    assert TOKEN not in output
+    assert list_route.call_count == 1
+    assert find_route.call_count == 1
+    assert create_route.call_count == 2
+    assert update_route.call_count == 1
+    for call in list_route.calls:
+        request = call.request
+        assert request.method == "GET"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert request.content == b""
+        assert "content-type" not in request.headers
+    for call in find_route.calls:
+        request = call.request
+        assert request.method == "GET"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert request.content == b""
+        assert "content-type" not in request.headers
+    for call in create_route.calls:
+        request = call.request
+        assert request.method == "POST"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert request.headers["content-type"] == "application/json"
+        assert json.loads(request.content) == {"idea_id": 42}
+    update_request = update_route.calls[0].request
+    assert update_request.method == "PATCH"
+    assert update_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert update_request.headers["content-type"] == "application/json"
+    assert update_request.content == (
+        b'{"title":"Export filtered reports",'
+        b'"body_html":"<p>Download the selected rows.</p>",'
+        b'"board_id":3,"assignee_id":null,"version":2}'
+    )
+    assert json.loads(update_request.content) == update_payload
+    assert all(
+        call.request.url.path.split("/")[-1]
+        not in {
+            "preview",
+            "publish",
+            "unpublish",
+            "status_preview",
+            "change_status",
+        }
+        for call in mock.calls
+    )
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

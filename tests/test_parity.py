@@ -97,12 +97,12 @@ def test_real_inventory_is_complete_and_unique() -> None:
     assert list(inventory.cases) == cases
     assert operations == list(parity.EXPECTED_OPERATIONS)
     assert cases == list(parity.EXPECTED_CASES)
-    assert len(operations) == 179
-    assert len(set(operations)) == 179
-    assert len(cases) == 540
-    assert len(set(cases)) == 540
+    assert len(operations) == 183
+    assert len(set(operations)) == 183
+    assert len(cases) == 548
+    assert len(set(cases)) == 548
     expected_cases = [f"CORE-{index:03d}" for index in range(1, 133)]
-    expected_cases += [f"RES-{index:03d}" for index in range(1, 409)]
+    expected_cases += [f"RES-{index:03d}" for index in range(1, 417)]
     assert set(cases) == set(expected_cases)
     assert {
         "client.token_info",
@@ -159,6 +159,10 @@ def test_real_inventory_is_complete_and_unique() -> None:
         "boards.find",
         "roadmap.list",
         "roadmap.find",
+        "posts.list",
+        "posts.find",
+        "posts.create",
+        "posts.update",
     } <= set(operations)
 
 
@@ -175,8 +179,8 @@ def test_cli_standalone_real_inventory() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     output = result.stdout
     assert "PARITY OK" in output
-    assert "operations=179/179 sync, 179/179 async" in output
-    assert "cases=540/540 sync, 540/540 async" in output
+    assert "operations=183/183 sync, 183/183 async" in output
+    assert "cases=548/548 sync, 548/548 async" in output
     assert (
         "client.token_info | sync=gist_api.client.Client.token_info | "
         "async=gist_api.client.AsyncClient.token_info |"
@@ -443,6 +447,22 @@ def test_cli_standalone_real_inventory() -> None:
         "async=gist_api.resources.roadmap.AsyncRoadmap.find |"
     ) in output
     assert (
+        "posts.list | sync=gist_api.resources.posts.Posts.list | "
+        "async=gist_api.resources.posts.AsyncPosts.list |"
+    ) in output
+    assert (
+        "posts.find | sync=gist_api.resources.posts.Posts.find | "
+        "async=gist_api.resources.posts.AsyncPosts.find |"
+    ) in output
+    assert (
+        "posts.create | sync=gist_api.resources.posts.Posts.create | "
+        "async=gist_api.resources.posts.AsyncPosts.create |"
+    ) in output
+    assert (
+        "posts.update | sync=gist_api.resources.posts.Posts.update | "
+        "async=gist_api.resources.posts.AsyncPosts.update |"
+    ) in output
+    assert (
         "tests/test_tickets.py::"
         "test_tickets_create_posts_customer_ticket_with_contact_message_actor_and_fields[sync]"
     ) in output
@@ -612,6 +632,18 @@ def test_cli_standalone_real_inventory() -> None:
     ):
         assert f"tests/test_roadmap.py::{name}[sync]" in output
         assert f"tests/test_roadmap.py::{name}[async]" in output
+    for name in (
+        "test_posts_list_filters_private_posts_by_state_and_idea_id_and_returns_a_posts_list",
+        "test_posts_list_pages_denies_readonly_oauth_get_rejects_bad_filters_and_retries",
+        "test_posts_find_fetches_a_draft_post_by_id_and_unwraps_the_post_envelope",
+        "test_posts_find_covers_live_payload_permissions_missing_ids_encoding_and_retries",
+        "test_posts_create_creates_a_draft_from_an_idea_id_and_unwraps_the_post_envelope",
+        "test_posts_create_covers_duplicates_validation_permissions_and_write_retries",
+        "test_posts_update_replaces_full_versioned_draft_and_unwraps_updated_post_envelope",
+        "test_posts_update_covers_explicit_nulls_validation_permissions_and_retries",
+    ):
+        assert f"tests/test_posts.py::{name}[sync]" in output
+        assert f"tests/test_posts.py::{name}[async]" in output
 
 
 def test_contract_parses_to_checked_in_inventory() -> None:
@@ -650,11 +682,11 @@ def test_duplicate_contract_entries_rejected(
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
-        ("missing_operation", "missing operations: roadmap.find"),
+        ("missing_operation", "missing operations: posts.update"),
         ("stale_operation", "unexpected operations: help_center.search"),
         ("reordered_operations", "operation order differs from expected inventory"),
-        ("missing_case", "missing cases: RES-408"),
-        ("extra_case", "unexpected cases: RES-409"),
+        ("missing_case", "missing cases: RES-416"),
+        ("extra_case", "unexpected cases: RES-417"),
         ("reordered_cases", "case order differs from expected inventory"),
     ],
 )
@@ -672,7 +704,7 @@ def test_inventory_rejects_missing_stale_or_reordered_entries(
     elif mutate == "missing_case":
         cases = cases[:-1]
     elif mutate == "extra_case":
-        cases = cases + ["RES-409"]
+        cases = cases + ["RES-417"]
     else:
         cases = [cases[1], cases[0], *cases[2:]]
     path = tmp_path / f"{mutate}.json"
@@ -1143,6 +1175,34 @@ def test_missing_async_roadmap_binding_rejected(
     from gist_api.resources import roadmap
 
     monkeypatch.delattr(roadmap.AsyncRoadmap, method)
+    discovered = parity.discover_clients()
+
+    with pytest.raises(parity.ParityError) as caught:
+        parity.validate_discovery(parity.load_inventory(), discovered)
+
+    message = str(caught.value)
+    assert "missing async operation" in message
+    assert operation in message
+
+
+@pytest.mark.parametrize(
+    ("method", "operation"),
+    [
+        ("list", "posts.list"),
+        ("find", "posts.find"),
+        ("create", "posts.create"),
+        ("update", "posts.update"),
+    ],
+)
+def test_missing_async_posts_binding_rejected(
+    method: str,
+    operation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parity = load_parity()
+    from gist_api.resources import posts
+
+    monkeypatch.delattr(posts.AsyncPosts, method)
     discovered = parity.discover_clients()
 
     with pytest.raises(parity.ParityError) as caught:

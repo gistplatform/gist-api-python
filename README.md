@@ -1,6 +1,6 @@
 # gist-sdk
 
-The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, idea issues, insights, boards, roadmap, news, file uploads and ecommerce.
+The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, idea issues, insights, boards, roadmap, private posts, news, file uploads and ecommerce.
 
 Install `gist-sdk` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
 
@@ -83,6 +83,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
 | `idea_issues` | Yes, with `read_ideas` for `list`/`search`, `write_ideas` for `create`/`refresh`/`unlink`, `publish_feedback` for `update` and controlling sync links; `status_event` requires a token issued to the linked provider application's Gist OAuth grant. Read-only keys may list and search |
 | `boards`, `roadmap` | Yes, with `read_ideas` for `list`/`find`; workspace API keys, including read-only keys, may read |
+| `posts` | Yes, with `publish_feedback` for `list`/`find`/`create`/`update`; workspace API keys must be full keys (read-only keys get `403` even on GET) |
 | `insights` | Yes, with `read_insights` for `list`/`find` and `write_insights` for `create`/`update`; `extract` and `extraction` are API-key only with a full workspace key. Read-only keys may read `list`/`find` |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
@@ -1652,6 +1653,130 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Private posts
+
+```python
+# List private posts by state and idea; filters and paging are retained in page links.
+posts = client.posts.list(state="draft", idea_id=42, page=1, per_page=20)
+for post in posts:
+    print(post["id"], post["state"], post["draft"]["title"], post["version"])
+
+# Retrieve one private post by its post ID; draft and live payloads stay distinct.
+post = client.posts.find(7)
+print(post["draft"], post["live"])
+
+# Create a draft from a visible idea.
+draft = client.posts.create(idea_id=42)
+print(draft["id"], draft["state"])
+
+# Replace the complete draft and version; explicit None clears nullable fields.
+updated = client.posts.update(
+    7,
+    title="Export filtered reports",
+    body_html="<p>Download the selected rows.</p>",
+    board_id=3,
+    assignee_id=None,
+    version=2,
+)
+print(updated["version"], updated["draft"]["board_id"], updated["draft"]["assignee_id"])
+```
+
+`posts.list(**params)` sends `GET /posts` and returns a `List`/`AsyncList` of private `posts` records; optional filters are `state` (`draft`, `published` or `unpublished`), `idea_id`, `page` and `per_page` (default 50, maximum 60). Page links retain filters, leave `total_count` on the wire outside the page object and are followed lazily by `next_page()` and `auto_paging_iter()`. `posts.find(id)` sends `GET /posts/{id}` and unwraps the `post` envelope; each private post carries `id`, `idea_id`, `state`, integer `version`, `status`, separate `draft` and `live` objects (`live` is `None` until published) and `votes`. `posts.create(attrs)` sends `POST /posts` with a flat `idea_id` and no query parameters, unwraps the returned draft post and never turns a duplicate `409` conflict (`not_valid`, message `Feedback changed or already exists`) into an update. `posts.update(id, attrs)` sends `PATCH /posts/{id}` with the complete flat draft (`title`, `body_html`, `board_id`, `assignee_id` and integer `version`), unwraps the updated post and preserves explicit `None` as JSON `null` for `board_id` and `assignee_id`. A stale or mismatched version raises plain `ApiError` with status `409`, code `not_valid` and message `Feedback changed or already exists`.
+
+Every private post operation, including `posts.list` and `posts.find`, requires OAuth scope `publish_feedback` or a full workspace API key; read-only API keys and OAuth tokens without the scope receive `PermissionError` (`403`, message `Feedback access denied` even on GET, or `This API key is read only` when the read-only guard blocks a write). Missing or invalid credentials return `AuthenticationError` (`401`); hidden, unavailable or foreign posts and ideas return `NotFoundError` (`404`, message `Couldn't find Post`); server validation failures return `UnprocessableEntityError` (`422`, code `invalid_record`, message `Invalid Feedback parameters`). GET requests follow the shared retry rules, while writes are never retried after an uncertain delivery, read timeout, reset or `5xx`; `429` and pre-connection failures follow [Retries](#retries). Invalid IDs and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request; the SDK adds no business validation beyond local ID and argument checks. Publication, preview and status operations are not part of these methods.
+
+### Sync private posts example
+
+```python
+import os
+
+from gist_api import ApiError, Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    posts = client.posts.list(state="draft", idea_id=42, page=1, per_page=20)
+    for post in posts:
+        print("post:", post["id"], post["state"], post["draft"]["title"])
+    print("posts next:", posts.has_next_page)
+
+    found = client.posts.find(7)
+    print("found:", found["state"], found["version"], found["draft"]["assignee_id"])
+
+    created = client.posts.create(idea_id=42)
+    print("created:", created["id"], created["idea_id"], created["state"])
+
+    updated = client.posts.update(
+        7,
+        title="Export filtered reports",
+        body_html="<p>Download the selected rows.</p>",
+        board_id=3,
+        assignee_id=None,
+        version=2,
+    )
+    print(
+        "updated:",
+        updated["version"],
+        updated["draft"]["board_id"],
+        updated["draft"]["assignee_id"],
+    )
+
+    try:
+        client.posts.create(idea_id=42)
+    except ApiError as error:
+        if error.status == 409:
+            print("duplicate:", error.code)
+        else:
+            raise
+```
+
+### Async private posts example
+
+```python
+import asyncio
+import os
+
+from gist_api import ApiError, AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        posts = await client.posts.list(state="draft", idea_id=42, page=1, per_page=20)
+        async for post in posts:
+            print("post:", post["id"], post["state"], post["draft"]["title"])
+        print("posts next:", posts.has_next_page)
+
+        found = await client.posts.find(7)
+        print("found:", found["state"], found["version"], found["draft"]["assignee_id"])
+
+        created = await client.posts.create(idea_id=42)
+        print("created:", created["id"], created["idea_id"], created["state"])
+
+        updated = await client.posts.update(
+            7,
+            title="Export filtered reports",
+            body_html="<p>Download the selected rows.</p>",
+            board_id=3,
+            assignee_id=None,
+            version=2,
+        )
+        print(
+            "updated:",
+            updated["version"],
+            updated["draft"]["board_id"],
+            updated["draft"]["assignee_id"],
+        )
+
+        try:
+            await client.posts.create(idea_id=42)
+        except ApiError as error:
+            if error.status == 409:
+                print("duplicate:", error.code)
+            else:
+                raise
+
+
+asyncio.run(main())
+```
+
 ## Assets
 
 ```python
@@ -1927,7 +2052,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (179 operations and 540 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (183 operations and 548 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 
