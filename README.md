@@ -81,14 +81,14 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `teams`, `teammates` | Yes |
 | `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment, status, link/unlink, share and delete; customer `tickets.create` also needs `write_conversations`) |
 | `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
-| `idea_issues` | Yes, with `read_ideas` for `list`/`search`, `write_ideas` for `create`/`refresh`/`unlink`, `publish_feedback` for `update` and controlling sync links; `status_event` requires a token issued to the linked provider application's Gist OAuth grant. Read-only keys may list and search |
+| `idea_issues` | Yes, with `read_ideas` for `list`/`search`, `write_ideas` for `create`/`refresh`/`unlink`, `publish_feedback` for `update` and controlling sync links; `status_event` requires a provider OAuth token issued to the linked provider application's Gist OAuth grant, not a workspace API key. Read-only keys may list and search |
 | `boards`, `roadmap` | Yes, with `read_ideas` for `list`/`find`; workspace API keys, including read-only keys, may read |
 | `posts` | Yes, with `publish_feedback` for `list`/`find`/`create`/`update`/`preview`/`publish`/`unpublish`/`status_preview`/`change_status`; workspace API keys must be full keys (read-only keys get `403` even on GET) |
 | `insights` | Yes, with `read_insights` for `list`/`find` and `write_insights` for `create`/`update`; `extract` and `extraction` are API-key only with a full workspace key. Read-only keys may read `list`/`find` |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
-Read-only API keys pass the read-only guard for GET requests and allowlisted POST searches such as `conversations.search`, `tickets.search` and `idea_issues.search`; other writes raise `gist_api.PermissionError` (`403`). Endpoint-specific access checks still apply. `gist_api.PermissionError` shadows the built-in exception name if imported directly.
+Read-only API keys pass the read-only guard for ordinary GET requests and allowlisted POST searches such as `conversations.search`, `tickets.search` and `idea_issues.search`, with two GET exceptions: `posts.*` GETs also require `publish_feedback` or a full workspace key, and `insights.extraction` requires a full workspace key. Other writes raise `gist_api.PermissionError` (`403`). `idea_issues.status_event` requires a provider OAuth token issued to the linked external provider application's Gist OAuth grant; workspace API keys (including full keys) and other OAuth applications fail with `403`. Endpoint-specific access checks still apply. `gist_api.PermissionError` shadows the built-in exception name if imported directly.
 
 The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`RateLimitError`); the client retries them as described under [Retries](#retries).
 
@@ -609,14 +609,15 @@ client.tickets.find(7)
 
 # Follow an opaque cursor (including ascending updated_at cursors with a .bound suffix)
 first = client.tickets.list(kind="internal", order_by="updated_at", order="asc", per_page=50)
-next_page = first.next_page()
-client.tickets.list(
-    kind="internal",
-    order_by="updated_at",
-    order="asc",
-    per_page=50,
-    starting_after=first.pages["starting_after"],
-)
+cursor = first.pages.get("starting_after")
+if cursor:
+    client.tickets.list(
+        kind="internal",
+        order_by="updated_at",
+        order="asc",
+        per_page=50,
+        starting_after=cursor,
+    )
 
 # Create, convert and update tickets (JSON only, unwrap the ticket envelope)
 client.tickets.create(
@@ -1077,9 +1078,9 @@ asyncio.run(main())
 
 ## Idea issues
 
-`idea_issues.list(idea_id)` sends `GET /ideas/{idea_id}/issues`, `idea_issues.search(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues/search`, `idea_issues.create(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues`, `idea_issues.update(idea_id, issue_id, attrs)` sends `PATCH /ideas/{idea_id}/issues/{issue_id}`, `idea_issues.refresh(idea_id, issue_id)` sends `POST /ideas/{idea_id}/issues/{issue_id}/refresh`, `idea_issues.status_event(idea_id, issue_id, attrs)` sends `POST /ideas/{idea_id}/issues/{issue_id}/status`, and `idea_issues.unlink(idea_id, issue_id, attrs)` sends `DELETE /ideas/{idea_id}/issues/{issue_id}`. All seven use the Gist link ID for `issue_id`, validate and percent-encode both IDs once, and return the complete decoded response as a plain dictionary (not a `List` and not an unwrapped envelope). `list`, `search`, `create`, `update`, `refresh` and `unlink` validate the `issues` marker and preserve `providers`, `github_destination`, `jira_destination` and unknown top-level keys alongside `issues`; `status_event` validates the `accepted` marker. A 200 body with `errors` but no marker raises `UnprocessableEntityError`. There is no paging or `next_page`. `idea_issues.search` requires `provider` and `query`, is a read-only POST allowlisted for read-only keys and never paginates. `idea_issues.create` is one POST used either to link an existing issue or to create a new one: link with `identifier`, and for Jira or external providers also pass explicit `confirm=True` and the current revision (`jira_revision` or `provider_revision`); create with `title`, the caller's own `request_id` and explicit `confirm=True` plus provider-specific destination or repository fields. `provider` defaults to Linear when omitted; Linear creation accepts `destination` and `projects_developer_app_id`, GitHub creation uses the strings from the returned `github_destination` (`repository`, `repository_id`, `visibility`), Jira creation takes `jira_revision` and a flat `fields` map of scalar strings or numbers (and requires `create_enabled`), and external providers take `provider_revision`. Only pass caller-approved `confirm=True`, `request_id`, revisions and destinations: the SDK never invents approval, request IDs, confirmations or destinations.
+`idea_issues.list(idea_id)` sends `GET /ideas/{idea_id}/issues`, `idea_issues.search(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues/search`, `idea_issues.create(idea_id, attrs)` sends `POST /ideas/{idea_id}/issues`, `idea_issues.update(idea_id, issue_id, attrs)` sends `PATCH /ideas/{idea_id}/issues/{issue_id}`, `idea_issues.refresh(idea_id, issue_id)` sends `POST /ideas/{idea_id}/issues/{issue_id}/refresh`, `idea_issues.status_event(idea_id, issue_id, attrs)` sends `POST /ideas/{idea_id}/issues/{issue_id}/status`, and `idea_issues.unlink(idea_id, issue_id, attrs)` sends `DELETE /ideas/{idea_id}/issues/{issue_id}`. All seven use the Gist link ID for `issue_id`, validate and percent-encode both IDs once, and return the complete decoded response as a plain dictionary (not a `List` and not an unwrapped envelope). `list`, `search`, `create`, `update`, `refresh` and `unlink` validate the `issues` marker and preserve `providers`, `github_destination`, `jira_destination` and unknown top-level keys alongside `issues`; `status_event` validates the `accepted` marker. A 200 body with `errors` but no marker raises `UnprocessableEntityError`. There is no paging or `next_page`. `idea_issues.search` requires `provider` and `query`, is a read-only POST allowlisted for read-only keys and never paginates. `idea_issues.create` is one POST used either to link an existing issue or to create a new one: link with `identifier`, and for Jira or external providers also pass explicit `confirm=True` and the current revision (`jira_revision` or `provider_revision`); create with `title`, the caller's own `request_id` and explicit `confirm=True` plus provider-specific destination or repository fields. `provider` defaults to Linear when omitted; Linear creation accepts `destination` and `projects_developer_app_id`, existing GitHub links accept `github_revision` when supplied, GitHub creation uses the strings from the `github_destination` returned by `idea_issues.list` (`repository`, `repository_id`, `visibility`), skipping creation when no GitHub destination is available, Jira creation takes `jira_revision` and a flat `fields` map of scalar strings or numbers (and requires `create_enabled`), and external providers take `provider_revision`. Only pass caller-approved `confirm=True`, `request_id`, revisions and destinations: the SDK never invents approval, request IDs, confirmations or destinations.
 
-`idea_issues.update` sends exactly `sync` (strict JSON boolean; explicit `False` is preserved) and `confirm=True` and never infers or changes sync. `idea_issues.refresh` takes no attributes and sends a bodyless `POST` with no `Content-Type`. `idea_issues.unlink` sends `confirm=True` in the DELETE JSON body, never the query string, and does not infer confirmation. `idea_issues.status_event` sends caller-owned `delivery_id` (UUID string), integer Unix `timestamp` seconds within 300 seconds of server time, `external_id` and `state_type`; repeat a duplicate completed delivery with the same `delivery_id` and `timestamp` and it returns the complete accepted object including `accepted: True`. `idea_issues.list` and `idea_issues.search` require OAuth scope `read_ideas` or a workspace API key (read-only keys may list and search); `idea_issues.create`, `idea_issues.refresh` and `idea_issues.unlink` require `write_ideas` or a full workspace API key; `idea_issues.update` requires `publish_feedback` or a full workspace API key; controlling links (`sync: True`) additionally require `publish_feedback` for `refresh`, `status_event` and `unlink`. `idea_issues.status_event` requires a separate client authenticated with the linked external provider application's Gist OAuth grant; workspace API keys and other OAuth applications raise `PermissionError` (`403`). Hidden or unavailable workspaces, ideas, links or providers raise `NotFoundError` (`404`); validation failures raise `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`); stale revisions, changed destinations or connections, outdated link snapshots and reused request IDs with different payloads raise plain `ApiError` (`409`, `not_valid`, message `Check the linked issues and request ID`); provider failures raise `ServerError` (`503`, `service_unavailable`). GET list follows the GET retry rules, while writes and search are never replayed after an uncertain delivery, read timeout, reset or `5xx`; `429` follows [Retries](#retries). The SDK applies no local business validation to `sync`, `confirm`, event UUIDs, timestamps or state types. Invalid `idea_id`/`issue_id` values and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
+`idea_issues.update` sends exactly `sync` (strict JSON boolean; explicit `False` is preserved) and `confirm=True` and never infers or changes sync. `idea_issues.refresh` takes no attributes and sends a bodyless `POST` with no `Content-Type`. `idea_issues.unlink` sends `confirm=True` in the DELETE JSON body, never the query string, and does not infer confirmation. `idea_issues.status_event` sends caller-owned `delivery_id` (UUID string), integer Unix `timestamp` seconds within 300 seconds of server time, `external_id` and `state_type`; repeat a duplicate completed delivery with the same `delivery_id` and `timestamp` and it returns the complete accepted object including `accepted: True`. `idea_issues.list` and `idea_issues.search` require OAuth scope `read_ideas` or a workspace API key (read-only keys may list and search); `idea_issues.create`, `idea_issues.refresh` and `idea_issues.unlink` require `write_ideas` or a full workspace API key; `idea_issues.update` requires `publish_feedback` or a full workspace API key; controlling links (`sync: True`) additionally require `publish_feedback` for `refresh`, `status_event` and `unlink`. `idea_issues.status_event` requires a separate provider OAuth client authenticated with the linked external provider application's Gist OAuth grant; workspace API keys (including full keys) and other OAuth applications raise `PermissionError` (`403`). Hidden or unavailable workspaces, ideas, links or providers raise `NotFoundError` (`404`, message `Couldn't find Idea_issue`); validation failures raise `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`); stale revisions, changed destinations or connections, outdated link snapshots and reused request IDs with different payloads raise plain `ApiError` (`409`, `not_valid`, message `Check the linked issues and request ID`); provider failures raise `ServerError` (`503`, `service_unavailable`). GET list follows the GET retry rules, while writes and search are never replayed after an uncertain delivery, read timeout, reset or `5xx`; `429` follows [Retries](#retries). The SDK applies no local business validation to `sync`, `confirm`, event UUIDs, timestamps or state types. Invalid `idea_id`/`issue_id` values and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
 
 Choose one linking or creation example for your provider. Replace the sample IDs, destinations and revisions with current values. Each new issue needs its own request ID.
 
@@ -1119,21 +1120,21 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
         projects_developer_app_id=9,
     )
 
-    # GitHub creation uses the strings returned in github_destination
-    github = client.idea_issues.create(
-        42, provider="github", identifier="#8", github_revision="gh-r1"
-    )
-    destination = github["github_destination"]
-    client.idea_issues.create(
-        42,
-        provider="github",
-        title="Export reports",
-        request_id="gh-1",
-        confirm=True,
-        repository=destination["repository"],
-        repository_id=destination["repository_id"],
-        visibility=destination["visibility"],
-    )
+    # GitHub creation uses github_destination from idea_issues.list; skip when unavailable
+    github_destination = issues.get("github_destination")
+    if github_destination:
+        client.idea_issues.create(
+            42,
+            provider="github",
+            title="Export reports",
+            request_id="gh-1",
+            confirm=True,
+            repository=github_destination["repository"],
+            repository_id=github_destination["repository_id"],
+            visibility=github_destination["visibility"],
+        )
+    else:
+        print("GitHub destination unavailable; skipping GitHub creation.")
 
     # Jira links and creation require explicit confirm and current revision;
     # fields keep scalar string and number values
@@ -1249,21 +1250,21 @@ async def main() -> None:
             projects_developer_app_id=9,
         )
 
-        # GitHub creation uses the strings returned in github_destination
-        github = await client.idea_issues.create(
-            42, provider="github", identifier="#8", github_revision="gh-r1"
-        )
-        destination = github["github_destination"]
-        await client.idea_issues.create(
-            42,
-            provider="github",
-            title="Export reports",
-            request_id="gh-1",
-            confirm=True,
-            repository=destination["repository"],
-            repository_id=destination["repository_id"],
-            visibility=destination["visibility"],
-        )
+        # GitHub creation uses github_destination from idea_issues.list; skip when unavailable
+        github_destination = issues.get("github_destination")
+        if github_destination:
+            await client.idea_issues.create(
+                42,
+                provider="github",
+                title="Export reports",
+                request_id="gh-1",
+                confirm=True,
+                repository=github_destination["repository"],
+                repository_id=github_destination["repository_id"],
+                visibility=github_destination["visibility"],
+            )
+        else:
+            print("GitHub destination unavailable; skipping GitHub creation.")
 
         # Jira links and creation require explicit confirm and current revision;
         # fields keep scalar string and number values
@@ -1353,7 +1354,7 @@ Capture external evidence with `origin="external"` plus `kind`, `quote`, `said_a
 
 `insights.list` and `insights.find` require OAuth scope `read_insights` or a workspace API key (read-only keys may read); `insights.create` and `insights.update` require `write_insights` or a full workspace API key (read-only keys get `PermissionError`, `403`). Missing credentials return `AuthenticationError` (`401`); hidden or unavailable workspaces and missing, foreign or dismissed insights return `NotFoundError` (`404`); validation failures return `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`); scope and permission denials return `PermissionError` (`403`). GET list and find follow the GET retry rules; writes are never replayed after an uncertain delivery, read timeout, reset or `5xx`, while `429` and pre-connection retries apply. Invalid IDs and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
 
-`insights.extract(attrs)` posts a JSON transcript to `/insights/extractions` and unwraps the `extraction` object in any state (`queued`, `running`, `completed` or `failed`); `insights.extraction(request_id)` fetches it by the same opaque `request_id`. Both require a full workspace API key for the same workspace, never an OAuth token or read-only key. Only the same full key can retrieve the result: another full key or a missing request ID raises `NotFoundError` (`404`). `extract` accepts a dictionary and/or keyword arguments (keywords win), preserves caller-owned `request_id`, explicit `confirm=True` and ordered `messages` with `from` and `text` exactly as supplied, and performs no transcript business validation; it never infers `confirm=True`, generates an ID, polls, fetches automatically or resubmits on timeout, conflict or `5xx`. The server validates 1–500 ordered `{from, text}` messages with at least one `customer`; missing confirmation returns `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`), a reused request ID with a different payload raises plain `ApiError` (`409`, `not_unique`, field `request_id`, message `Request already used`), and read-only keys get `PermissionError` (`403`). OAuth tokens are API-key only and return `AuthenticationError` (`401`). `extraction` percent-encodes the opaque ID once as one path segment, follows GET retries and never sends a POST. Transcripts and credentials are not included in client/resource representations or error diagnostics. Invalid `request_id` values and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
+`insights.extract(attrs)` posts a JSON transcript to `/insights/extractions` and unwraps the `extraction` object in any state (`queued`, `running`, `completed` or `failed`); `insights.extraction(request_id)` fetches it by the same opaque `request_id`. Both require a full workspace API key for the same workspace, never an OAuth token or read-only key. Only the same full key can retrieve the result: another full key, a missing request ID or an expired extraction raises `NotFoundError` (`404`, message `Couldn't find Insight_extraction`). An extraction expires one hour after creation or last state replacement; after expiry, resubmitting the request ID can queue new work. `extract` accepts a dictionary and/or keyword arguments (keywords win), preserves caller-owned `request_id`, explicit `confirm=True` and ordered `messages` with `from` and `text` exactly as supplied, and performs no transcript business validation; it never infers `confirm=True`, generates an ID, polls, fetches automatically or resubmits on timeout, conflict or `5xx`. The server validates 1–500 ordered `{from, text}` messages with at least one `customer`; missing confirmation returns `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`), a reused request ID with a different payload raises plain `ApiError` (`409`, `not_unique`, field `request_id`, message `Request already used`), and read-only keys get `PermissionError` (`403`). OAuth tokens are API-key only and return `AuthenticationError` (`401`). `extraction` percent-encodes the opaque ID once as one path segment, follows GET retries and never sends a POST. Transcripts and credentials are not included in client/resource representations or error diagnostics. Invalid `request_id` values and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
 
 ### Sync insights example
 
@@ -2225,7 +2226,7 @@ All SDK errors inherit from `gist_api.Error`; local misuse arguments raise `Valu
 | `gist_api.ApiError` | any non-2xx | Base API error class; other statuses including 409, 413 and 3xx raise it directly. Exposes `status`, `headers` (lowercase keys), `body`, `errors` (only dictionary entries), `code` and `message`. |
 | `gist_api.BadRequestError` | 400 | |
 | `gist_api.AuthenticationError` | 401 | Invalid token, or an OAuth token on a resource it cannot access. |
-| `gist_api.PermissionError` | 403 | Also raised when a read-only API key attempts a write outside the allowlisted searches such as `conversations.search` and `tickets.search`. |
+| `gist_api.PermissionError` | 403 | Also raised when a read-only API key attempts a write outside the allowlisted searches such as `conversations.search` and `tickets.search`, on full-key-only GETs such as `posts.*` GETs and `insights.extraction`, or when a workspace API key or other OAuth token calls `idea_issues.status_event`. |
 | `gist_api.NotFoundError` | 404 | |
 | `gist_api.UnprocessableEntityError` | 422, or 200 with `errors` | Also raised when the API answers HTTP 200 with an `errors` list instead of the expected record or list key (`status` stays 200). |
 | `gist_api.RateLimitError` | 429 | Adds `limit` and `reset_at` parsed from `X-RateLimit-Limit` and `X-RateLimit-Reset`; invalid or absent values yield `None`. `reset_at` is a timezone-aware UTC `datetime`. |

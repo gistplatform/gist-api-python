@@ -783,7 +783,7 @@ def test_insights_extraction_scopes_key_and_surfaces_permission_missing_validati
                 "code": "not_found",
                 "field": None,
                 "value": None,
-                "message": "Couldn't find InsightExtraction",
+                "message": "Couldn't find Insight_extraction",
             }
         ]
     }
@@ -827,7 +827,7 @@ def test_insights_extraction_scopes_key_and_surfaces_permission_missing_validati
         run(other.insights.extraction("shared-42"))
     assert missing_info.value.status == 404
     assert missing_info.value.code == "not_found"
-    assert missing_info.value.message == "Couldn't find InsightExtraction"
+    assert missing_info.value.message == "Couldn't find Insight_extraction"
     assert "other-full-key" not in str(missing_info.value)
     with pytest.raises(UnprocessableEntityError) as invalid_info:
         run(client.insights.extraction("bad.id"))

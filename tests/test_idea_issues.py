@@ -661,7 +661,7 @@ def test_idea_issues_maps_scope_read_only_hidden_workspace_validation_and_provid
                 "code": "not_found",
                 "field": None,
                 "value": None,
-                "message": "Couldn't find IdeaIssue",
+                "message": "Couldn't find Idea_issue",
             }
         ]
     }
@@ -756,7 +756,7 @@ def test_idea_issues_maps_scope_read_only_hidden_workspace_validation_and_provid
         run(idea_issues.list(45))
     assert hidden_info.value.status == 404
     assert hidden_info.value.code == "not_found"
-    assert hidden_info.value.message == "Couldn't find IdeaIssue"
+    assert hidden_info.value.message == "Couldn't find Idea_issue"
 
     with pytest.raises(UnprocessableEntityError) as invalid_search_info:
         run(idea_issues.search(46, provider="linear", query="Export"))
@@ -1441,7 +1441,7 @@ def test_idea_issues_mutations_map_permission_validation_conflict_and_http_200_e
                 "code": "not_found",
                 "field": None,
                 "value": None,
-                "message": "Couldn't find IdeaIssue",
+                "message": "Couldn't find Idea_issue",
             }
         ]
     }
@@ -1528,7 +1528,7 @@ def test_idea_issues_mutations_map_permission_validation_conflict_and_http_200_e
         run(idea_issues.refresh(47, 7))
     assert missing_info.value.status == 404
     assert missing_info.value.code == "not_found"
-    assert missing_info.value.message == "Couldn't find IdeaIssue"
+    assert missing_info.value.message == "Couldn't find Idea_issue"
     with pytest.raises(UnprocessableEntityError) as update_200_info:
         run(idea_issues.update(48, 7, sync=False, confirm=True))
     assert update_200_info.value.status == 200

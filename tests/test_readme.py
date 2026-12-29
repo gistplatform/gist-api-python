@@ -477,6 +477,8 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "Couldn't find Post",
         "public post ID",
         "Couldn't find Public_roadmap",
+        "Couldn't find Idea_issue",
+        "Couldn't find Insight_extraction",
         "same full key",
         "read_insights",
         "write_insights",
@@ -494,6 +496,12 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "caller-approved",
         "Check the linked issues and request ID",
         "read-only keys may list and search",
+        "`posts.*` GETs also require `publish_feedback` or a full workspace key",
+        "`insights.extraction` requires a full workspace key",
+        "provider OAuth token issued to the linked external provider "
+        "application's Gist OAuth grant",
+        "expires one hour after creation or last state replacement",
+        "resubmitting the request ID can queue new work",
         "internal_ticket_notes_only",
         "other_contact",
         "already_shared",
@@ -618,6 +626,57 @@ def test_readme_pagination_examples_follow_one_page_at_a_time(
     assert second_route.call_count == 1
     for route in (first_route, second_route):
         assert route.calls[0].request.headers["authorization"] == f"Bearer {TOKEN}"
+
+
+def test_readme_ticket_cursor_example_handles_absent_cursor_and_fetches_next_page_once() -> None:
+    match = re.search(
+        r"(# Follow an opaque cursor.*?)\n\n# Create, convert",
+        readme_text(),
+        flags=re.DOTALL,
+    )
+    assert match is not None
+    snippet = match.group(1) + "\n"
+
+    class Page:
+        def __init__(self, pages: dict[str, Any]) -> None:
+            self.pages = pages
+
+        def next_page(self) -> None:
+            raise AssertionError("ticket cursor example must not prefetch next_page()")
+
+    class Tickets:
+        def __init__(self, first_pages: dict[str, Any]) -> None:
+            self.first_pages = first_pages
+            self.calls: list[dict[str, Any]] = []
+
+        def list(self, **params: Any) -> Page:
+            self.calls.append(params)
+            if len(self.calls) == 1:
+                return Page(self.first_pages)
+            return Page({})
+
+    class Client:
+        def __init__(self, tickets: Tickets) -> None:
+            self.tickets = tickets
+
+    base_params = {
+        "kind": "internal",
+        "order_by": "updated_at",
+        "order": "asc",
+        "per_page": 50,
+    }
+    cases = [
+        ({}, [base_params]),
+        (
+            {"starting_after": "opaque.bound"},
+            [base_params, {**base_params, "starting_after": "opaque.bound"}],
+        ),
+    ]
+    for first_pages, expected_calls in cases:
+        tickets = Tickets(first_pages)
+        client = Client(tickets)
+        exec(compile(snippet, "<README ticket cursor example>", "exec"), {"client": client})
+        assert tickets.calls == expected_calls
 
 
 @pytest.mark.parametrize("heading", ["Auto-paging example", "Async auto-paging example"])
@@ -1155,24 +1214,92 @@ def test_readme_ideas_review_examples_propagate_other_errors(
     "heading",
     ["Sync idea issues example", "Async idea issues example"],
 )
+@pytest.mark.parametrize("github_destination_available", [True, False])
 def test_readme_idea_issues_examples_use_caller_approved_inputs(
     monkeypatch: pytest.MonkeyPatch,
     heading: str,
+    github_destination_available: bool,
 ) -> None:
     monkeypatch.setenv("GIST_API_KEY", TOKEN)
     monkeypatch.setenv("GIST_PROVIDER_OAUTH_TOKEN", PROVIDER_TOKEN)
     monkeypatch.setattr("uuid.uuid4", lambda: "123e4567-e89b-12d3-a456-426614174000")
     monkeypatch.setattr("time.time", lambda: 1800000000)
     block = extract_example(readme_text(), heading)
+    list_payload = dict(IDEA_ISSUES_LIST)
+    if not github_destination_available:
+        list_payload["github_destination"] = None
+    expected_payloads = [
+        {"identifier": "ENG-7"},
+        {
+            "title": "Export reports",
+            "request_id": "create-1",
+            "confirm": True,
+            "destination": "linear-destination-v1",
+            "projects_developer_app_id": 9,
+        },
+    ]
+    if github_destination_available:
+        expected_payloads.append(
+            {
+                "provider": "github",
+                "title": "Export reports",
+                "request_id": "gh-1",
+                "confirm": True,
+                "repository": "acme/widgets",
+                "repository_id": "33",
+                "visibility": "private",
+            }
+        )
+    expected_payloads.extend(
+        [
+            {
+                "provider": "jira",
+                "identifier": "ENG-7",
+                "jira_revision": "jira-r1",
+                "confirm": True,
+            },
+            {
+                "provider": "jira",
+                "title": "Export reports",
+                "request_id": "jira-1",
+                "confirm": True,
+                "jira_revision": "jira-r1",
+                "fields": {"priority": "3", "customfield_1": 2.5},
+            },
+            {
+                "provider": "app-27",
+                "provider_revision": "r1",
+                "identifier": "stable-id",
+                "confirm": True,
+            },
+            {
+                "provider": "app-27",
+                "provider_revision": "r1",
+                "title": "Export reports",
+                "request_id": "app-1",
+                "confirm": True,
+            },
+            {
+                "provider": "jira",
+                "title": "Export reports",
+                "request_id": "jira-2",
+                "confirm": True,
+                "jira_revision": "jira-stale",
+                "fields": {},
+            },
+        ]
+    )
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
         list_route = mock.get("https://api.getgist.com/ideas/42/issues").mock(
-            return_value=httpx.Response(200, json=IDEA_ISSUES_LIST)
+            return_value=httpx.Response(200, json=list_payload)
         )
         search_route = mock.post("https://api.getgist.com/ideas/42/issues/search").mock(
             return_value=httpx.Response(200, json=IDEA_ISSUES_SEARCH)
         )
         create_route = mock.post("https://api.getgist.com/ideas/42/issues").mock(
-            side_effect=[httpx.Response(200, json=IDEA_ISSUES_LIST) for _ in range(8)]
+            side_effect=[
+                httpx.Response(200, json=list_payload) for _ in range(len(expected_payloads) - 1)
+            ]
             + [httpx.Response(409, json=IDEA_ISSUES_CONFLICT)]
         )
         update_route = mock.patch("https://api.getgist.com/ideas/42/issues/7").mock(
@@ -1189,22 +1316,29 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
         )
         output = run_example(block)
 
-    assert output.splitlines() == [
+    expected_output = [
         "linear ENG-7 In Progress",
         "app-27 ENG-7 Open",
         "github acme/widgets#8 Open",
         "jira ENG-7 Open",
         "providers: ['app-27']",
-        "github: acme/widgets",
+        "github: acme/widgets" if github_destination_available else "github: None",
         "jira: jira-r1",
         "matches: ['ext-7']",
         "linked: ENG-7",
-        "updated providers: ['app-27']",
-        "refreshed: ['ENG-7', 'ENG-7', 'acme/widgets#8', 'ENG-7']",
-        "remaining: ['ENG-7', 'ENG-7', 'acme/widgets#8', 'ENG-7']",
-        "accepted: True",
-        "conflict: not_valid",
     ]
+    if not github_destination_available:
+        expected_output.append("GitHub destination unavailable; skipping GitHub creation.")
+    expected_output.extend(
+        [
+            "updated providers: ['app-27']",
+            "refreshed: ['ENG-7', 'ENG-7', 'acme/widgets#8', 'ENG-7']",
+            "remaining: ['ENG-7', 'ENG-7', 'acme/widgets#8', 'ENG-7']",
+            "accepted: True",
+            "conflict: not_valid",
+        ]
+    )
+    assert output.splitlines() == expected_output
     assert TOKEN not in output
     assert PROVIDER_TOKEN not in output
     assert list_route.call_count == 1
@@ -1224,62 +1358,7 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
         "query": "Export report",
     }
     assert "?" not in str(search_request.url)
-    assert create_route.call_count == 9
-    expected_payloads = [
-        {"identifier": "ENG-7"},
-        {
-            "title": "Export reports",
-            "request_id": "create-1",
-            "confirm": True,
-            "destination": "linear-destination-v1",
-            "projects_developer_app_id": 9,
-        },
-        {"provider": "github", "identifier": "#8", "github_revision": "gh-r1"},
-        {
-            "provider": "github",
-            "title": "Export reports",
-            "request_id": "gh-1",
-            "confirm": True,
-            "repository": "acme/widgets",
-            "repository_id": "33",
-            "visibility": "private",
-        },
-        {
-            "provider": "jira",
-            "identifier": "ENG-7",
-            "jira_revision": "jira-r1",
-            "confirm": True,
-        },
-        {
-            "provider": "jira",
-            "title": "Export reports",
-            "request_id": "jira-1",
-            "confirm": True,
-            "jira_revision": "jira-r1",
-            "fields": {"priority": "3", "customfield_1": 2.5},
-        },
-        {
-            "provider": "app-27",
-            "provider_revision": "r1",
-            "identifier": "stable-id",
-            "confirm": True,
-        },
-        {
-            "provider": "app-27",
-            "provider_revision": "r1",
-            "title": "Export reports",
-            "request_id": "app-1",
-            "confirm": True,
-        },
-        {
-            "provider": "jira",
-            "title": "Export reports",
-            "request_id": "jira-2",
-            "confirm": True,
-            "jira_revision": "jira-stale",
-            "fields": {},
-        },
-    ]
+    assert create_route.call_count == len(expected_payloads)
     for call, payload in zip(create_route.calls, expected_payloads, strict=True):
         request = call.request
         assert request.method == "POST"
