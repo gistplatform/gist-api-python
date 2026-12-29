@@ -1167,9 +1167,11 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
     "heading",
     ["Sync insights example", "Async insights example"],
 )
+@pytest.mark.parametrize("status", ["queued", "running", "completed", "failed"])
 def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
     monkeypatch: pytest.MonkeyPatch,
     heading: str,
+    status: str,
 ) -> None:
     monkeypatch.setenv("GIST_API_KEY", TOKEN)
     block = extract_example(readme_text(), heading)
@@ -1185,10 +1187,11 @@ def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
     }
     cleared = {**README_INSIGHT, "idea_id": None, "source_url": None}
     queued = {"status": "queued"}
-    completed_extraction = {
-        "status": "completed",
-        "candidates": [{"quote": "Need a calendar", "from": "customer"}],
-    }
+    result: dict[str, object] = {"status": status}
+    if status == "completed":
+        result["candidates"] = [{"quote": "Need a calendar", "message": 1, "kind": "asked"}]
+    elif status == "failed":
+        result["error"] = "outcome_unknown"
     conflict = {
         "errors": [
             {
@@ -1239,7 +1242,7 @@ def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
         )
         extraction_route = mock.get(
             "https://api.getgist.com/insights/extractions/interview-42"
-        ).mock(return_value=httpx.Response(200, json={"extraction": completed_extraction}))
+        ).mock(return_value=httpx.Response(200, json={"extraction": result}))
         output = run_example(block)
 
     assert output.splitlines() == [
@@ -1252,7 +1255,7 @@ def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
         "cleared: None None",
         "conflict: not_unique",
         "transcript: queued",
-        "extraction: completed 1",
+        "extraction: completed 1" if status == "completed" else f"extraction: {status}",
     ]
     assert TOKEN not in output
     assert list_route.call_count == 1

@@ -1451,7 +1451,10 @@ with Client(access_token=os.environ["GIST_API_KEY"]) as client:
 
     # Retrieve the current extraction state explicitly with the same full key and request ID.
     extraction = client.insights.extraction("interview-42")
-    print("extraction:", extraction["status"], len(extraction["candidates"]))
+    if extraction["status"] == "completed":
+        print("extraction:", extraction["status"], len(extraction.get("candidates", [])))
+    else:
+        print("extraction:", extraction["status"])
 ```
 
 ### Async insights example
@@ -1555,7 +1558,10 @@ async def main() -> None:
 
         # Retrieve the current extraction state explicitly with the same full key and request ID.
         extraction = await client.insights.extraction("interview-42")
-        print("extraction:", extraction["status"], len(extraction["candidates"]))
+        if extraction["status"] == "completed":
+            print("extraction:", extraction["status"], len(extraction.get("candidates", [])))
+        else:
+            print("extraction:", extraction["status"])
 
 
 asyncio.run(main())
