@@ -1,6 +1,6 @@
 # gist-sdk
 
-The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, idea issues, news, file uploads and ecommerce.
+The official Python 3.10+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, collection and Help Center contents, article redirects, tickets, ideas, idea issues, insights, news, file uploads and ecommerce.
 
 Install `gist-sdk` from PyPI and `import gist_api`. The only direct runtime dependency is `httpx`; the package ships type information (`py.typed`) and passes `mypy --strict`.
 
@@ -82,6 +82,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ticket_types`, `ticket_states`, `tickets` | Yes, with `read_tickets` for reads (including private notes) and `write_tickets` for writes (including notes, assignment, status, link/unlink, share and delete; customer `tickets.create` also needs `write_conversations`) |
 | `ideas` | Yes, with `read_ideas` for `list`/`find`, `write_ideas` for `create`/`update`, and `publish_feedback` for `status_preview`/`change_status` |
 | `idea_issues` | Yes, with `read_ideas` for `list`/`search`, `write_ideas` for `create`/`refresh`/`unlink`, `publish_feedback` for `update` and controlling sync links; `status_event` requires a token issued to the linked provider application's Gist OAuth grant. Read-only keys may list and search |
+| `insights` | Yes, with `read_insights` for `list`/`find` and `write_insights` for `create`/`update`. Read-only keys may read |
 | `client.token_info` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -1342,6 +1343,190 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Insights
+
+`insights.list(**params)` sends `GET /insights` and returns a `List`/`AsyncList` ordered by newest `said_at` then `id` descending. Filters are `q`, `origin` (`external` or `gist`), `source_name`, `kind` (`asked` or `struggled`), `idea_id`, and inclusive `from`/`to` calendar dates in `YYYY-MM-DD`. Python reserves the `from` keyword, so pass those date filters by unpacking a dictionary such as `**{"from": "2026-01-01", "to": "2026-02-01"}`; literal `"from"` and `"to"` keys are sent unchanged. `page` and `per_page` follow common paging (default 50, max 60), page links keep the filters, and `total_count` stays on the wire outside the page object. `insights.find(id)` sends `GET /insights/{id}` and unwraps the `insight` envelope. `insights.create(attrs)` sends `POST /insights` and `insights.update(id, attrs)` sends `PATCH /insights/{id}`; both accept a dictionary and/or keyword arguments (keywords win), preserve explicit Python `None` as JSON `null`, omit untouched keys, never mutate caller inputs, and unwrap the returned `insight`.
+
+Capture external evidence with `origin="external"` plus `kind`, `quote`, `said_at` and nullable attribution (`source_name`, `source_url`, `external_id`, `idea_id`, `contact_id`); external capture fails with `NotFoundError` (`404`) unless enabled on the server. Capture native evidence from a customer message with `origin="gist"`, `conversation_id`, `message_id`, the exact normalized `quote`, and integer `quote_start`/`quote_length` offsets (zero `quote_start` is preserved). `request_id` is caller-owned and never generated: the same key and payload replays the existing insight, while a different payload raises plain `ApiError` (`409`, `not_unique`, field `request_id`, message `Request already used`). `insights.update` accepts flat fields only: Gist-origin insights accept only `kind` and `idea_id`; external-origin insights also accept `quote`, `said_at`, `contact_id`, `source_name`, `source_url` and `external_id`. Explicit `None` clears nullable links such as `idea_id` and `source_url` (and nullable external attribution); omission keeps the stored value. The SDK applies no business validation locally and surfaces server errors as typed errors.
+
+`insights.list` and `insights.find` require OAuth scope `read_insights` or a workspace API key (read-only keys may read); `insights.create` and `insights.update` require `write_insights` or a full workspace API key (read-only keys get `PermissionError`, `403`). Missing credentials return `AuthenticationError` (`401`); hidden or unavailable workspaces and missing, foreign or dismissed insights return `NotFoundError` (`404`); validation failures return `UnprocessableEntityError` (`422`, `invalid_record`, `Invalid Feedback parameters`); scope and permission denials return `PermissionError` (`403`). GET list and find follow the GET retry rules; writes are never replayed after an uncertain delivery, read timeout, reset or `5xx`, while `429` and pre-connection retries apply. Invalid IDs and non-mapping attributes fail locally with `ValueError` or `TypeError` before any request.
+
+### Sync insights example
+
+```python
+import os
+
+from gist_api import ApiError, Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    # Python reserves `from`, so unpack a dict for the from/to date filters
+    insights = client.insights.list(
+        origin="external",
+        kind="asked",
+        idea_id=7,
+        page=1,
+        per_page=20,
+        **{"from": "2026-01-01", "to": "2026-02-01"},
+    )
+    for insight in insights:
+        print(insight["quote"])
+    print("has next:", insights.has_next_page)
+
+    found = client.insights.find(42)
+    print("found:", found["quote"], found["idea_id"])
+
+    # External capture requires external insights enabled on the server
+    external = client.insights.create(
+        origin="external",
+        kind="asked",
+        quote="Export all results",
+        said_at="2026-12-01T09:00:00Z",
+        source_name="Support call",
+        source_url="https://example.org/cases/12",
+        external_id="case-12",
+        idea_id=7,
+        contact_id=9,
+        request_id="case-12",
+    )
+    print("external:", external["id"], external["origin"])
+
+    # Capture exact evidence from a customer message; zero quote_start is valid
+    native = client.insights.create(
+        origin="gist",
+        conversation_id=42,
+        message_id=7,
+        quote="Export all results",
+        quote_start=0,
+        quote_length=18,
+        kind="asked",
+        idea_id=7,
+        request_id="gist-1",
+    )
+    print("native:", native["id"], native["quote_start"], native["quote_length"])
+
+    updated = client.insights.update(
+        42,
+        kind="struggled",
+        quote="Export selected rows",
+        source_url=None,
+    )
+    print("updated:", updated["kind"], updated["source_url"])
+
+    # Explicit None clears nullable links; omission preserves them
+    cleared = client.insights.update(42, {"idea_id": None, "source_url": None})
+    print("cleared:", cleared["idea_id"], cleared["source_url"])
+
+    try:
+        # Reusing a request_id with a different payload returns 409; the SDK does not retry
+        client.insights.create(
+            origin="gist",
+            conversation_id=42,
+            message_id=7,
+            quote="Export",
+            quote_start=0,
+            quote_length=6,
+            kind="struggled",
+            idea_id=7,
+            request_id="gist-1",
+        )
+    except ApiError as error:
+        if error.status == 409:
+            print("conflict:", error.code)
+        else:
+            raise
+```
+
+### Async insights example
+
+```python
+import asyncio
+import os
+
+from gist_api import ApiError, AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        # Python reserves `from`, so unpack a dict for the from/to date filters
+        insights = await client.insights.list(
+            origin="external",
+            kind="asked",
+            idea_id=7,
+            page=1,
+            per_page=20,
+            **{"from": "2026-01-01", "to": "2026-02-01"},
+        )
+        async for insight in insights:
+            print(insight["quote"])
+        print("has next:", insights.has_next_page)
+
+        found = await client.insights.find(42)
+        print("found:", found["quote"], found["idea_id"])
+
+        # External capture requires external insights enabled on the server
+        external = await client.insights.create(
+            origin="external",
+            kind="asked",
+            quote="Export all results",
+            said_at="2026-12-01T09:00:00Z",
+            source_name="Support call",
+            source_url="https://example.org/cases/12",
+            external_id="case-12",
+            idea_id=7,
+            contact_id=9,
+            request_id="case-12",
+        )
+        print("external:", external["id"], external["origin"])
+
+        # Capture exact evidence from a customer message; zero quote_start is valid
+        native = await client.insights.create(
+            origin="gist",
+            conversation_id=42,
+            message_id=7,
+            quote="Export all results",
+            quote_start=0,
+            quote_length=18,
+            kind="asked",
+            idea_id=7,
+            request_id="gist-1",
+        )
+        print("native:", native["id"], native["quote_start"], native["quote_length"])
+
+        updated = await client.insights.update(
+            42,
+            kind="struggled",
+            quote="Export selected rows",
+            source_url=None,
+        )
+        print("updated:", updated["kind"], updated["source_url"])
+
+        # Explicit None clears nullable links; omission preserves them
+        cleared = await client.insights.update(42, {"idea_id": None, "source_url": None})
+        print("cleared:", cleared["idea_id"], cleared["source_url"])
+
+        try:
+            # Reusing a request_id with a different payload returns 409; the SDK does not retry
+            await client.insights.create(
+                origin="gist",
+                conversation_id=42,
+                message_id=7,
+                quote="Export",
+                quote_start=0,
+                quote_length=6,
+                kind="struggled",
+                idea_id=7,
+                request_id="gist-1",
+            )
+        except ApiError as error:
+            if error.status == 409:
+                print("conflict:", error.code)
+            else:
+                raise
+
+
+asyncio.run(main())
+```
+
 ## Assets
 
 ```python
@@ -1617,7 +1802,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (169 operations and 520 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (173 operations and 528 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 

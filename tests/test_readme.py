@@ -81,6 +81,37 @@ IDEA_ISSUES_CONFLICT = {
         }
     ]
 }
+README_INSIGHT = {
+    "id": 42,
+    "origin": "external",
+    "quote": "Export all results",
+    "kind": "asked",
+    "said_at": "2026-12-01T09:00:00.000Z",
+    "source_name": "Requests",
+    "source_url": "https://example.org/cases/12",
+    "external_id": "case-12",
+    "conversation_id": None,
+    "message_id": None,
+    "quote_start": None,
+    "quote_length": None,
+    "idea_id": 7,
+    "contact_id": 9,
+    "found_by_ai": False,
+}
+README_NATIVE_INSIGHT = {
+    **README_INSIGHT,
+    "id": 43,
+    "origin": "gist",
+    "quote": "Export all results",
+    "said_at": "2026-12-02T10:00:00.000Z",
+    "source_name": None,
+    "source_url": None,
+    "external_id": None,
+    "conversation_id": 42,
+    "message_id": 7,
+    "quote_start": 0,
+    "quote_length": 18,
+}
 
 REQUIRED_HEADINGS = (
     "Installation",
@@ -110,6 +141,7 @@ REQUIRED_HEADINGS = (
     "Tickets",
     "Ideas",
     "Idea issues",
+    "Insights",
     "Assets",
     "News",
     "Ecommerce",
@@ -275,6 +307,16 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "idea_issues.refresh",
         "idea_issues.status_event",
         "idea_issues.unlink",
+        "insights.list",
+        "insights.find",
+        "insights.create",
+        "insights.update",
+        "read_insights",
+        "write_insights",
+        "Request already used",
+        "not_unique",
+        "Explicit `None` clears",
+        "Python reserves the `from` keyword",
         "GIST_PROVIDER_OAUTH_TOKEN",
         "provider_revision",
         "jira_revision",
@@ -300,7 +342,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "skip_notifications=False",
         "archived=True",
         "update_both=False",
-        "169 operations and 520 contract cases",
+        "173 operations and 528 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -1116,6 +1158,163 @@ def test_readme_idea_issues_examples_use_caller_approved_inputs(
         "state_type": "completed",
     }
     assert "?" not in str(status_request.url)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync insights example", "Async insights example"],
+)
+def test_readme_insights_examples_use_date_filters_and_preserve_explicit_nulls(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    list_url = (
+        "https://api.getgist.com/insights?origin=external&kind=asked&idea_id=7"
+        "&page=1&per_page=20&from=2026-01-01&to=2026-02-01"
+    )
+    updated = {
+        **README_INSIGHT,
+        "kind": "struggled",
+        "quote": "Export selected rows",
+        "source_url": None,
+    }
+    cleared = {**README_INSIGHT, "idea_id": None, "source_url": None}
+    conflict = {
+        "errors": [
+            {
+                "code": "not_unique",
+                "field": "request_id",
+                "value": None,
+                "message": "Request already used",
+            }
+        ]
+    }
+
+    def create_handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        if payload["origin"] == "external":
+            assert payload["request_id"] == "case-12"
+            return httpx.Response(200, json={"insight": README_INSIGHT})
+        if payload["kind"] == "asked":
+            assert payload["quote_start"] == 0
+            assert payload["quote_length"] == 18
+            return httpx.Response(200, json={"insight": README_NATIVE_INSIGHT})
+        return httpx.Response(409, json=conflict)
+
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        list_route = mock.get(list_url).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "insights": [README_INSIGHT],
+                    "total_count": 1,
+                    "pages": {"next": "https://api.getgist.com/insights?page=2"},
+                },
+            )
+        )
+        find_route = mock.get("https://api.getgist.com/insights/42").mock(
+            return_value=httpx.Response(200, json={"insight": README_INSIGHT})
+        )
+        create_route = mock.post("https://api.getgist.com/insights").mock(
+            side_effect=create_handler
+        )
+        patch_route = mock.patch("https://api.getgist.com/insights/42").mock(
+            side_effect=[
+                httpx.Response(200, json={"insight": updated}),
+                httpx.Response(200, json={"insight": cleared}),
+            ]
+        )
+        output = run_example(block)
+
+    assert output.splitlines() == [
+        "Export all results",
+        "has next: True",
+        "found: Export all results 7",
+        "external: 42 external",
+        "native: 43 0 18",
+        "updated: struggled None",
+        "cleared: None None",
+        "conflict: not_unique",
+    ]
+    assert TOKEN not in output
+    assert list_route.call_count == 1
+    list_request = list_route.calls[0].request
+    assert list_request.method == "GET"
+    assert list_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert str(list_request.url) == list_url
+    assert list_request.content == b""
+    assert "content-type" not in list_request.headers
+    assert find_route.call_count == 1
+    find_request = find_route.calls[0].request
+    assert find_request.method == "GET"
+    assert find_request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert str(find_request.url) == "https://api.getgist.com/insights/42"
+    assert find_request.content == b""
+    assert "content-type" not in find_request.headers
+    assert create_route.call_count == 3
+    expected_payloads = [
+        {
+            "origin": "external",
+            "kind": "asked",
+            "quote": "Export all results",
+            "said_at": "2026-12-01T09:00:00Z",
+            "source_name": "Support call",
+            "source_url": "https://example.org/cases/12",
+            "external_id": "case-12",
+            "idea_id": 7,
+            "contact_id": 9,
+            "request_id": "case-12",
+        },
+        {
+            "origin": "gist",
+            "conversation_id": 42,
+            "message_id": 7,
+            "quote": "Export all results",
+            "quote_start": 0,
+            "quote_length": 18,
+            "kind": "asked",
+            "idea_id": 7,
+            "request_id": "gist-1",
+        },
+        {
+            "origin": "gist",
+            "conversation_id": 42,
+            "message_id": 7,
+            "quote": "Export",
+            "quote_start": 0,
+            "quote_length": 6,
+            "kind": "struggled",
+            "idea_id": 7,
+            "request_id": "gist-1",
+        },
+    ]
+    for call, payload in zip(create_route.calls, expected_payloads, strict=True):
+        request = call.request
+        assert request.method == "POST"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert request.headers["content-type"] == "application/json"
+        assert json.loads(request.content) == payload
+        assert "?" not in str(request.url)
+    assert json.loads(create_route.calls[1].request.content)["quote_start"] == 0
+    assert type(json.loads(create_route.calls[1].request.content)["quote_start"]) is int
+    assert patch_route.call_count == 2
+    expected_patch_payloads = [
+        {"kind": "struggled", "quote": "Export selected rows", "source_url": None},
+        {"idea_id": None, "source_url": None},
+    ]
+    for call, payload in zip(patch_route.calls, expected_patch_payloads, strict=True):
+        request = call.request
+        assert request.method == "PATCH"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert request.headers["content-type"] == "application/json"
+        assert json.loads(request.content) == payload
+        assert str(request.url) == "https://api.getgist.com/insights/42"
+    assert patch_route.calls[0].request.content == (
+        b'{"kind":"struggled","quote":"Export selected rows","source_url":null}'
+    )
+    assert patch_route.calls[1].request.content == b'{"idea_id":null,"source_url":null}'
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

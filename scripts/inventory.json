@@ -168,7 +168,11 @@
     "idea_issues.update",
     "idea_issues.refresh",
     "idea_issues.status_event",
-    "idea_issues.unlink"
+    "idea_issues.unlink",
+    "insights.list",
+    "insights.find",
+    "insights.create",
+    "insights.update"
   ],
   "cases": [
     "CORE-001",
@@ -690,6 +694,14 @@
     "RES-385",
     "RES-386",
     "RES-387",
-    "RES-388"
+    "RES-388",
+    "RES-389",
+    "RES-390",
+    "RES-391",
+    "RES-392",
+    "RES-393",
+    "RES-394",
+    "RES-395",
+    "RES-396"
   ]
 }

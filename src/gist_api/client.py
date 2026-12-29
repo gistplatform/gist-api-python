@@ -20,6 +20,7 @@ from .resources.forms import AsyncForms, Forms
 from .resources.help_center import AsyncHelpCenter, HelpCenter
 from .resources.idea_issues import AsyncIdeaIssues, IdeaIssues
 from .resources.ideas import AsyncIdeas, Ideas
+from .resources.insights import AsyncInsights, Insights
 from .resources.news_centers import AsyncNewsCenters, NewsCenters
 from .resources.news_items import AsyncNewsItems, NewsItems
 from .resources.notes import AsyncNotes, Notes
@@ -74,6 +75,7 @@ class Client:
         self.tickets = Tickets(self._transport)
         self.ideas = Ideas(self._transport)
         self.idea_issues = IdeaIssues(self._transport)
+        self.insights = Insights(self._transport)
         self.assets = Assets(self._transport)
         self.articles = Articles(self._transport)
         self.conversations = Conversations(self._transport)
@@ -155,6 +157,7 @@ class AsyncClient:
         self.tickets = AsyncTickets(self._transport)
         self.ideas = AsyncIdeas(self._transport)
         self.idea_issues = AsyncIdeaIssues(self._transport)
+        self.insights = AsyncInsights(self._transport)
         self.assets = AsyncAssets(self._transport)
         self.articles = AsyncArticles(self._transport)
         self.conversations = AsyncConversations(self._transport)
