@@ -214,6 +214,37 @@ README_CHANGED_POST = {
     "live": dict(README_PRIVATE_POST["draft"]),
     "votes": 8,
 }
+README_SHIPPING_PREVIEW = {
+    "review": "shipping-review-token-3",
+    "changes": [
+        {
+            "topic_id": 42,
+            "idea": "open",
+            "next_idea": "shipped",
+            "post": "planned",
+            "next_post": "planned",
+            "state": "published",
+            "live_title": "Export reports",
+            "can_update_both": True,
+            "notification": "followers",
+            "stops_release": False,
+            "shared_release": False,
+        },
+        {
+            "topic_id": 57,
+            "idea": "planned",
+            "next_idea": "shipped",
+            "post": None,
+            "next_post": None,
+            "state": None,
+            "live_title": None,
+            "can_update_both": False,
+            "notification": "none",
+            "stops_release": False,
+            "shared_release": False,
+        },
+    ],
+}
 POST_PREVIEW_OUTPUT = "preview: Export filtered report planned open True 0 True"
 STATUS_PREVIEW_OUTPUT = (
     "status preview: planned -> planned post: in_progress -> planned published True followers"
@@ -435,6 +466,10 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "posts.unpublish",
         "posts.status_preview",
         "posts.change_status",
+        "news_items.shipping_preview",
+        "ship_posts_on_publish",
+        "shipping_review",
+        "Invalid News shipping parameters",
         "never infers approval",
         "private posts",
         "Feedback access denied",
@@ -474,7 +509,7 @@ def test_readme_covers_caveats_and_public_precautions_without_private_paths() ->
         "skip_notifications=False",
         "archived=True",
         "update_both=False",
-        "188 operations and 558 contract cases",
+        "189 operations and 560 contract cases",
     )
     for phrase in required_phrases:
         assert phrase in text, f"README is missing {phrase!r}"
@@ -1872,6 +1907,47 @@ def test_readme_posts_publication_examples_stop_on_stale_review_without_resubmit
         route.call_count
         for route in (preview_route, publish_route, unpublish_route, status_route, change_route)
     ] == [1, 1, 1, 1, 1]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Sync news shipping preview example", "Async news shipping preview example"],
+)
+def test_readme_news_shipping_preview_examples_inspect_changes_without_logging_review(
+    monkeypatch: pytest.MonkeyPatch,
+    heading: str,
+) -> None:
+    monkeypatch.setenv("GIST_API_KEY", TOKEN)
+    block = extract_example(readme_text(), heading)
+    url = "https://api.getgist.com/news_centers/3/news_items/shipping_preview"
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        route = mock.post(url).mock(
+            return_value=httpx.Response(200, json={"preview": README_SHIPPING_PREVIEW})
+        )
+        output = run_example(block)
+        requests = [call.request for call in mock.calls]
+
+    assert output.splitlines() == [
+        "change: 42 open -> shipped planned -> planned published",
+        "change: 57 planned -> shipped None -> None None",
+        "review present: True",
+    ]
+    assert TOKEN not in output
+    assert "shipping-review-token-3" not in output
+    assert route.call_count == 1
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert request.headers["content-type"] == "application/json"
+    assert json.loads(request.content) == {
+        "idea_ids": [42, 57],
+        "ship_posts_on_publish": False,
+    }
+    assert "?" not in str(request.url)
+    assert all(b"shipping_review" not in call.content for call in requests)
+    assert all("/publish" not in call.url.path for call in requests)
 
 
 def test_readme_preserves_issue_warnings_and_smoke_limits() -> None:

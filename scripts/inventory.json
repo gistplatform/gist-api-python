@@ -187,7 +187,8 @@
     "posts.publish",
     "posts.unpublish",
     "posts.status_preview",
-    "posts.change_status"
+    "posts.change_status",
+    "news_items.shipping_preview"
   ],
   "cases": [
     "CORE-001",
@@ -747,6 +748,8 @@
     "RES-423",
     "RES-424",
     "RES-425",
-    "RES-426"
+    "RES-426",
+    "RES-427",
+    "RES-428"
   ]
 }

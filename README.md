@@ -1971,9 +1971,75 @@ client.news_items.create(
 )
 client.news_items.update(1, 4, translations={"en": {"title": "Updated reports"}})
 client.news_items.delete(1, 4)
+
+# Preview shipping ordered ideas in a news center slug ID without publishing.
+preview = client.news_items.shipping_preview(3, idea_ids=[42, 57], ship_posts_on_publish=False)
+print([change["topic_id"] for change in preview["changes"]])
 ```
 
-News centers are not paginated. News item status transitions are server-validated (`draft`, `live`, `paused`); deletes return the whole `{"message": ...}` body. News operations are API key only.
+News centers are not paginated. News item status transitions are server-validated (`draft`, `live`, `paused`); deletes return the whole `{"message": ...}` body. News operations are API key only. `news_items.shipping_preview(news_center_id, attrs)` sends one `POST /news_centers/{news_center_id}/news_items/shipping_preview` request using the news center slug ID only (never a news item ID) with ordered `idea_ids` and optional `ship_posts_on_publish`; explicit `False` is preserved and omission stays omitted, and the request has no query parameters. It returns the unwrapped `preview` preserving `review`, ordered `changes` and unknown fields without publishing or creating a news item and makes no follow-up request. `idea_ids` is 1–20 distinct positive IDs validated by the server (duplicates or malformed values return `422`, code `invalid_record`, message `Invalid News shipping parameters`), and non-boolean `ship_posts_on_publish` values are also rejected by the server; the SDK adds no local business validation. The client rejects missing/blank/`.`/`..` center IDs, non-mapping attributes and any `shipping_review` key (map key or keyword) locally with `ValueError` or `TypeError` before I/O without mutating inputs, and never sends `shipping_review`. `news_items.shipping_preview` requires a full workspace API key with publish access: OAuth tokens raise `AuthenticationError` (`401`) and read-only keys raise `PermissionError` (`403`, message `This API key is read only`). The POST retries only `429` and pre-connection failures and is never retried after an uncertain delivery, read timeout, reset or `5xx`.
+
+### Sync news shipping preview example
+
+```python
+import os
+
+from gist_api import Client
+
+with Client(access_token=os.environ["GIST_API_KEY"]) as client:
+    preview = client.news_items.shipping_preview(
+        3,
+        idea_ids=[42, 57],
+        ship_posts_on_publish=False,
+    )
+    for change in preview["changes"]:
+        print(
+            "change:",
+            change["topic_id"],
+            change["idea"],
+            "->",
+            change["next_idea"],
+            change["post"],
+            "->",
+            change["next_post"],
+            change["state"],
+        )
+    print("review present:", bool(preview["review"]))
+```
+
+### Async news shipping preview example
+
+```python
+import asyncio
+import os
+
+from gist_api import AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(access_token=os.environ["GIST_API_KEY"]) as client:
+        preview = await client.news_items.shipping_preview(
+            3,
+            idea_ids=[42, 57],
+            ship_posts_on_publish=False,
+        )
+        for change in preview["changes"]:
+            print(
+                "change:",
+                change["topic_id"],
+                change["idea"],
+                "->",
+                change["next_idea"],
+                change["post"],
+                "->",
+                change["next_post"],
+                change["state"],
+            )
+        print("review present:", bool(preview["review"]))
+
+
+asyncio.run(main())
+```
 
 ## Ecommerce
 
@@ -2214,7 +2280,7 @@ uv build
 uv run python scripts/release.py inspect-dist dist
 ```
 
-Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (188 operations and 558 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
+Tests are offline and use `pytest` with `respx` to mock HTTP; unmatched requests are blocked. Unit tests and CI never call the live Gist API. The parity script runs standalone against the checked-in `scripts/inventory.json` (189 operations and 560 contract cases); when a contract checkout is available, pass its path to also check for drift: `uv run python scripts/parity.py <path-to-contract.md>`.
 
 The live smoke script is a manual check only and writes live data across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft content, uploads, and ecommerce records the API cannot delete). Run it only against the demo workspace and never in CI:
 
