@@ -43,6 +43,23 @@ class Conversations(BaseResource):
             ),
         )
 
+    def convert_to_ticket(
+        self,
+        conversation_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        conversation = require_id(conversation_id, "conversation_id")
+        return cast(
+            dict[str, Any],
+            self._post(
+                path("conversations", conversation, "convert"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
+            ),
+        )
+
     def update(
         self,
         id: str | int,
@@ -237,6 +254,23 @@ class AsyncConversations(AsyncBaseResource):
                 "/conversations",
                 merge_attributes(attrs, kwargs, sender=True),
                 envelope="conversation",
+            ),
+        )
+
+    async def convert_to_ticket(
+        self,
+        conversation_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        conversation = require_id(conversation_id, "conversation_id")
+        return cast(
+            dict[str, Any],
+            await self._post(
+                path("conversations", conversation, "convert"),
+                merge_attributes(attrs, kwargs, sender=True),
+                envelope="ticket",
             ),
         )
 

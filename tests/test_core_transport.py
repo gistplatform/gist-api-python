@@ -23,7 +23,7 @@ from gist_api import (
     Transport,
 )
 
-USER_AGENT = f"gist-api-python/1.0.0 python/{platform.python_version()}"
+USER_AGENT = f"gist-api-python/1.1.0 python/{platform.python_version()}"
 
 
 @pytest.fixture

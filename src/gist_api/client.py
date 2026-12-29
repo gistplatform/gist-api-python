@@ -4,8 +4,10 @@ from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from ._validation import DEFAULT_BASE_URL
+from .resources.article_redirects import ArticleRedirects, AsyncArticleRedirects
 from .resources.articles import Articles, AsyncArticles
 from .resources.assets import Assets, AsyncAssets
+from .resources.boards import AsyncBoards, Boards
 from .resources.campaigns import AsyncCampaigns, Campaigns
 from .resources.collections import AsyncCollections, Collections
 from .resources.companies import AsyncCompanies, Companies
@@ -16,16 +18,25 @@ from .resources.deals import AsyncDeals, Deals
 from .resources.ecommerce import AsyncEcommerce, Ecommerce
 from .resources.events import AsyncEvents, Events
 from .resources.forms import AsyncForms, Forms
+from .resources.help_center import AsyncHelpCenter, HelpCenter
+from .resources.idea_issues import AsyncIdeaIssues, IdeaIssues
+from .resources.ideas import AsyncIdeas, Ideas
+from .resources.insights import AsyncInsights, Insights
 from .resources.news_centers import AsyncNewsCenters, NewsCenters
 from .resources.news_items import AsyncNewsItems, NewsItems
 from .resources.notes import AsyncNotes, Notes
 from .resources.pipelines import AsyncPipelines, Pipelines
+from .resources.posts import AsyncPosts, Posts
+from .resources.roadmap import AsyncRoadmap, Roadmap
 from .resources.segments import AsyncSegments, Segments
 from .resources.stages import AsyncStages, Stages
 from .resources.subscription_types import AsyncSubscriptionTypes, SubscriptionTypes
 from .resources.tags import AsyncTags, Tags
 from .resources.teammates import AsyncTeammates, Teammates
 from .resources.teams import AsyncTeams, Teams
+from .resources.ticket_states import AsyncTicketStates, TicketStates
+from .resources.ticket_types import AsyncTicketTypes, TicketTypes
+from .resources.tickets import AsyncTickets, Tickets
 from .transport import AsyncTransport, Transport
 
 
@@ -60,6 +71,17 @@ class Client:
         self.news_items = NewsItems(self._transport)
         self.news_centers = NewsCenters(self._transport)
         self.collections = Collections(self._transport)
+        self.help_center = HelpCenter(self._transport)
+        self.article_redirects = ArticleRedirects(self._transport)
+        self.ticket_types = TicketTypes(self._transport)
+        self.ticket_states = TicketStates(self._transport)
+        self.tickets = Tickets(self._transport)
+        self.ideas = Ideas(self._transport)
+        self.idea_issues = IdeaIssues(self._transport)
+        self.boards = Boards(self._transport)
+        self.roadmap = Roadmap(self._transport)
+        self.posts = Posts(self._transport)
+        self.insights = Insights(self._transport)
         self.assets = Assets(self._transport)
         self.articles = Articles(self._transport)
         self.conversations = Conversations(self._transport)
@@ -134,6 +156,17 @@ class AsyncClient:
         self.news_items = AsyncNewsItems(self._transport)
         self.news_centers = AsyncNewsCenters(self._transport)
         self.collections = AsyncCollections(self._transport)
+        self.help_center = AsyncHelpCenter(self._transport)
+        self.article_redirects = AsyncArticleRedirects(self._transport)
+        self.ticket_types = AsyncTicketTypes(self._transport)
+        self.ticket_states = AsyncTicketStates(self._transport)
+        self.tickets = AsyncTickets(self._transport)
+        self.ideas = AsyncIdeas(self._transport)
+        self.idea_issues = AsyncIdeaIssues(self._transport)
+        self.boards = AsyncBoards(self._transport)
+        self.roadmap = AsyncRoadmap(self._transport)
+        self.posts = AsyncPosts(self._transport)
+        self.insights = AsyncInsights(self._transport)
         self.assets = AsyncAssets(self._transport)
         self.articles = AsyncArticles(self._transport)
         self.conversations = AsyncConversations(self._transport)

@@ -19,10 +19,373 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 INVENTORY_PATH = Path(__file__).with_name("inventory.json")
-OPERATION_COUNT = 130
-EXPECTED_CASES = tuple(
-    [f"CORE-{index:03d}" for index in range(1, 133)]
-    + [f"RES-{index:03d}" for index in range(1, 311)]
+EXPECTED_OPERATIONS: tuple[str, ...] = (
+    "client.token_info",
+    "contacts.list",
+    "contacts.find",
+    "contacts.find_by",
+    "contacts.create",
+    "contacts.delete",
+    "contacts.delete_by",
+    "contacts.batch_create",
+    "contacts.batch_status",
+    "contacts.companies",
+    "contacts.add_company",
+    "contacts.remove_company",
+    "conversations.list",
+    "conversations.search",
+    "conversations.find",
+    "conversations.create",
+    "conversations.update",
+    "conversations.delete",
+    "conversations.messages",
+    "conversations.reply",
+    "conversations.assign",
+    "conversations.unassign",
+    "conversations.prioritize",
+    "conversations.counts",
+    "conversations.team_counts",
+    "conversations.teammate_counts",
+    "conversations.tag",
+    "conversations.untag",
+    "events.list",
+    "events.track",
+    "tags.list",
+    "tags.create",
+    "tags.update",
+    "tags.tag_contacts",
+    "tags.untag_contacts",
+    "tags.delete",
+    "subscription_types.list",
+    "subscription_types.find",
+    "subscription_types.subscribe",
+    "subscription_types.unsubscribe",
+    "segments.list",
+    "segments.find",
+    "forms.list",
+    "forms.find",
+    "forms.submissions",
+    "forms.subscribe",
+    "campaigns.list",
+    "campaigns.find",
+    "campaigns.subscribe",
+    "campaigns.unsubscribe",
+    "teams.list",
+    "teams.find",
+    "teammates.list",
+    "teammates.find",
+    "teammates.find_by",
+    "companies.list",
+    "companies.find",
+    "companies.find_by",
+    "companies.create",
+    "companies.update",
+    "companies.delete",
+    "companies.contacts",
+    "company_properties.list",
+    "company_properties.create",
+    "contact_notes.list",
+    "contact_notes.find",
+    "contact_notes.create",
+    "contact_notes.update",
+    "contact_notes.delete",
+    "company_notes.list",
+    "company_notes.find",
+    "company_notes.create",
+    "company_notes.update",
+    "company_notes.delete",
+    "pipelines.list",
+    "pipelines.find",
+    "pipelines.create",
+    "pipelines.update",
+    "pipelines.delete",
+    "stages.list",
+    "stages.find",
+    "stages.create",
+    "stages.update",
+    "stages.delete",
+    "deals.list",
+    "deals.find",
+    "deals.find_by",
+    "deals.create",
+    "deals.update",
+    "deals.delete",
+    "articles.list",
+    "articles.find",
+    "articles.create",
+    "articles.update",
+    "articles.delete",
+    "articles.search",
+    "articles.settings",
+    "collections.list",
+    "collections.find",
+    "collections.create",
+    "collections.update",
+    "collections.delete",
+    "assets.upload",
+    "news_centers.list",
+    "news_centers.find",
+    "news_items.list",
+    "news_items.find",
+    "news_items.create",
+    "news_items.update",
+    "news_items.delete",
+    "ecommerce.stores.list",
+    "ecommerce.stores.find",
+    "ecommerce.stores.create",
+    "ecommerce.stores.update",
+    "ecommerce.customers.find",
+    "ecommerce.customers.create",
+    "ecommerce.customers.update",
+    "ecommerce.orders.create",
+    "ecommerce.orders.update",
+    "ecommerce.products.find",
+    "ecommerce.products.create",
+    "ecommerce.products.update",
+    "ecommerce.variants.find",
+    "ecommerce.variants.create",
+    "ecommerce.variants.update",
+    "ecommerce.categories.find",
+    "ecommerce.categories.create",
+    "ecommerce.categories.update",
+    "ecommerce.carts.create",
+    "ecommerce.carts.delete",
+    "article_redirects.list",
+    "article_redirects.find",
+    "article_redirects.create",
+    "article_redirects.update",
+    "article_redirects.delete",
+    "collections.contents",
+    "collections.update_contents",
+    "help_center.contents",
+    "help_center.update_contents",
+    "ticket_types.list",
+    "ticket_types.find",
+    "ticket_states.list",
+    "tickets.list",
+    "tickets.find",
+    "tickets.search",
+    "tickets.create",
+    "conversations.convert_to_ticket",
+    "tickets.update",
+    "tickets.messages",
+    "tickets.add_note",
+    "tickets.assign",
+    "tickets.change_status",
+    "tickets.link",
+    "tickets.unlink",
+    "tickets.share",
+    "tickets.delete",
+    "ideas.list",
+    "ideas.find",
+    "ideas.create",
+    "ideas.update",
+    "ideas.status_preview",
+    "ideas.change_status",
+    "idea_issues.list",
+    "idea_issues.search",
+    "idea_issues.create",
+    "idea_issues.update",
+    "idea_issues.refresh",
+    "idea_issues.status_event",
+    "idea_issues.unlink",
+    "insights.list",
+    "insights.find",
+    "insights.create",
+    "insights.update",
+    "insights.extract",
+    "insights.extraction",
+    "boards.list",
+    "boards.find",
+    "roadmap.list",
+    "roadmap.find",
+    "posts.list",
+    "posts.find",
+    "posts.create",
+    "posts.update",
+    "posts.preview",
+    "posts.publish",
+    "posts.unpublish",
+    "posts.status_preview",
+    "posts.change_status",
+    "news_items.shipping_preview",
+)
+OPERATION_COUNT = len(EXPECTED_OPERATIONS)
+_EXPECTED_CORE_CASES = tuple(f"CORE-{index:03d}" for index in range(1, 133))
+_EXPECTED_BASE_RESOURCE_CASES = tuple(f"RES-{index:03d}" for index in range(1, 311))
+# Each slice appends its own explicit block, supporting noncontiguous IDs.
+_EXPECTED_ARTICLE_REDIRECT_CASES = (
+    "RES-311",
+    "RES-312",
+    "RES-313",
+    "RES-314",
+    "RES-315",
+    "RES-316",
+    "RES-317",
+    "RES-318",
+    "RES-319",
+    "RES-320",
+)
+_EXPECTED_CONTENTS_CASES = (
+    "RES-321",
+    "RES-322",
+    "RES-323",
+    "RES-324",
+    "RES-325",
+    "RES-326",
+    "RES-327",
+    "RES-328",
+)
+_EXPECTED_TICKET_READ_CASES = (
+    "RES-329",
+    "RES-330",
+    "RES-331",
+    "RES-332",
+    "RES-333",
+    "RES-334",
+    "RES-335",
+    "RES-336",
+    "RES-337",
+    "RES-338",
+)
+_EXPECTED_TICKET_SEARCH_CASES = (
+    "RES-339",
+    "RES-340",
+)
+_EXPECTED_TICKET_WRITE_CASES = (
+    "RES-341",
+    "RES-342",
+    "RES-343",
+    "RES-344",
+    "RES-345",
+    "RES-346",
+)
+_EXPECTED_TICKET_PRIVATE_CASES = (
+    "RES-347",
+    "RES-348",
+    "RES-349",
+    "RES-350",
+    "RES-351",
+    "RES-352",
+    "RES-353",
+    "RES-354",
+)
+_EXPECTED_TICKET_LINK_SHARE_DELETE_CASES = (
+    "RES-355",
+    "RES-356",
+    "RES-357",
+    "RES-358",
+    "RES-359",
+    "RES-360",
+    "RES-361",
+    "RES-362",
+)
+_EXPECTED_IDEAS_CASES = (
+    "RES-363",
+    "RES-364",
+    "RES-365",
+    "RES-366",
+    "RES-367",
+    "RES-368",
+    "RES-369",
+    "RES-370",
+    "RES-371",
+    "RES-372",
+    "RES-373",
+    "RES-374",
+)
+_EXPECTED_IDEA_ISSUES_CASES = (
+    "RES-375",
+    "RES-376",
+    "RES-377",
+    "RES-378",
+    "RES-379",
+    "RES-380",
+)
+_EXPECTED_ISSUE_SYNC_CASES = (
+    "RES-381",
+    "RES-382",
+    "RES-383",
+    "RES-384",
+    "RES-385",
+    "RES-386",
+    "RES-387",
+    "RES-388",
+)
+_EXPECTED_INSIGHTS_CASES = (
+    "RES-389",
+    "RES-390",
+    "RES-391",
+    "RES-392",
+    "RES-393",
+    "RES-394",
+    "RES-395",
+    "RES-396",
+)
+_EXPECTED_INSIGHT_EXTRACTION_CASES = (
+    "RES-397",
+    "RES-398",
+    "RES-399",
+    "RES-400",
+)
+_EXPECTED_BOARDS_CASES = (
+    "RES-401",
+    "RES-402",
+    "RES-403",
+    "RES-404",
+)
+_EXPECTED_ROADMAP_CASES = (
+    "RES-405",
+    "RES-406",
+    "RES-407",
+    "RES-408",
+)
+_EXPECTED_POSTS_CASES = (
+    "RES-409",
+    "RES-410",
+    "RES-411",
+    "RES-412",
+    "RES-413",
+    "RES-414",
+    "RES-415",
+    "RES-416",
+)
+_EXPECTED_POST_PUBLICATION_CASES = (
+    "RES-417",
+    "RES-418",
+    "RES-419",
+    "RES-420",
+    "RES-421",
+    "RES-422",
+    "RES-423",
+    "RES-424",
+    "RES-425",
+    "RES-426",
+)
+_EXPECTED_NEWS_SHIPPING_PREVIEW_CASES = (
+    "RES-427",
+    "RES-428",
+)
+EXPECTED_CASES = (
+    _EXPECTED_CORE_CASES
+    + _EXPECTED_BASE_RESOURCE_CASES
+    + _EXPECTED_ARTICLE_REDIRECT_CASES
+    + _EXPECTED_CONTENTS_CASES
+    + _EXPECTED_TICKET_READ_CASES
+    + _EXPECTED_TICKET_SEARCH_CASES
+    + _EXPECTED_TICKET_WRITE_CASES
+    + _EXPECTED_TICKET_PRIVATE_CASES
+    + _EXPECTED_TICKET_LINK_SHARE_DELETE_CASES
+    + _EXPECTED_IDEAS_CASES
+    + _EXPECTED_IDEA_ISSUES_CASES
+    + _EXPECTED_ISSUE_SYNC_CASES
+    + _EXPECTED_INSIGHTS_CASES
+    + _EXPECTED_INSIGHT_EXTRACTION_CASES
+    + _EXPECTED_BOARDS_CASES
+    + _EXPECTED_ROADMAP_CASES
+    + _EXPECTED_POSTS_CASES
+    + _EXPECTED_POST_PUBLICATION_CASES
+    + _EXPECTED_NEWS_SHIPPING_PREVIEW_CASES
 )
 CASE_PATTERN = re.compile(r"(?:CORE|RES)-\d{3}")
 _CLIENT_NON_OPERATIONS = frozenset({"DEFAULT_BASE_URL", "base_url", "close", "aclose"})
@@ -66,24 +429,46 @@ def _duplicates(values: Sequence[str]) -> list[str]:
 
 def _validate_inventory_completeness(inventory: Inventory, label: str) -> None:
     errors: list[str] = []
-    if len(inventory.operations) != OPERATION_COUNT:
-        errors.append(f"expected {OPERATION_COUNT} operations, found {len(inventory.operations)}")
+    if len(inventory.operations) != len(EXPECTED_OPERATIONS):
+        errors.append(
+            f"expected {len(EXPECTED_OPERATIONS)} operations, found {len(inventory.operations)}"
+        )
     duplicate_operations = _duplicates(inventory.operations)
     if duplicate_operations:
         errors.append(f"duplicate operations: {', '.join(duplicate_operations)}")
+    expected_operations = set(EXPECTED_OPERATIONS)
+    actual_operations = set(inventory.operations)
+    missing_operations = [
+        operation for operation in EXPECTED_OPERATIONS if operation not in actual_operations
+    ]
+    extra_operations = [
+        operation for operation in inventory.operations if operation not in expected_operations
+    ]
+    if missing_operations:
+        errors.append(f"missing operations: {', '.join(missing_operations)}")
+    if extra_operations:
+        errors.append(f"unexpected operations: {', '.join(extra_operations)}")
+    if (
+        not missing_operations
+        and not extra_operations
+        and inventory.operations != EXPECTED_OPERATIONS
+    ):
+        errors.append("operation order differs from expected inventory")
     duplicate_cases = _duplicates(inventory.cases)
     if duplicate_cases:
         errors.append(f"duplicate cases: {', '.join(duplicate_cases)}")
     if len(inventory.cases) != len(EXPECTED_CASES):
         errors.append(f"expected {len(EXPECTED_CASES)} cases, found {len(inventory.cases)}")
-    expected = set(EXPECTED_CASES)
-    actual = set(inventory.cases)
-    missing_cases = sorted(expected - actual)
-    extra_cases = sorted(actual - expected)
+    expected_cases = set(EXPECTED_CASES)
+    actual_cases = set(inventory.cases)
+    missing_cases = [case for case in EXPECTED_CASES if case not in actual_cases]
+    extra_cases = [case for case in inventory.cases if case not in expected_cases]
     if missing_cases:
         errors.append(f"missing cases: {', '.join(missing_cases)}")
     if extra_cases:
         errors.append(f"unexpected cases: {', '.join(extra_cases)}")
+    if not missing_cases and not extra_cases and inventory.cases != EXPECTED_CASES:
+        errors.append("case order differs from expected inventory")
     if errors:
         raise ParityError(f"invalid {label}: " + "; ".join(errors))
 

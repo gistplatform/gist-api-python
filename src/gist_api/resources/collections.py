@@ -51,6 +51,29 @@ class Collections(BaseResource):
             self._delete(path("collections", require_id(id)), marker="message"),
         )
 
+    def contents(self, collection_id: str | int, /, **params: Any) -> List:
+        return self._list(
+            path("collections", require_id(collection_id, "collection_id"), "contents"),
+            "items",
+            query=params,
+        )
+
+    def update_contents(
+        self,
+        collection_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self._patch(
+                path("collections", require_id(collection_id, "collection_id"), "contents"),
+                merge_attributes(attrs, kwargs),
+                marker="success",
+            ),
+        )
+
 
 class AsyncCollections(AsyncBaseResource):
     async def list(self, **params: Any) -> AsyncList:
@@ -97,4 +120,27 @@ class AsyncCollections(AsyncBaseResource):
         return cast(
             dict[str, Any],
             await self._delete(path("collections", require_id(id)), marker="message"),
+        )
+
+    async def contents(self, collection_id: str | int, /, **params: Any) -> AsyncList:
+        return await self._list(
+            path("collections", require_id(collection_id, "collection_id"), "contents"),
+            "items",
+            query=params,
+        )
+
+    async def update_contents(
+        self,
+        collection_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            await self._patch(
+                path("collections", require_id(collection_id, "collection_id"), "contents"),
+                merge_attributes(attrs, kwargs),
+                marker="success",
+            ),
         )

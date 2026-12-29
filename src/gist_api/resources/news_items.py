@@ -21,6 +21,19 @@ def _news_item_path(news_center_id: object, id: object) -> str:
     )
 
 
+def _shipping_preview_path(news_center_id: object) -> str:
+    return f"{_news_items_path(news_center_id)}/shipping_preview"
+
+
+def _shipping_preview_body(
+    attrs: Mapping[str, Any] | None, kwargs: Mapping[str, Any]
+) -> dict[str, Any]:
+    body = merge_attributes(attrs, kwargs)
+    if "shipping_review" in body:
+        raise ValueError("shipping_review is not accepted")
+    return body
+
+
 class NewsItems(BaseResource):
     def list(self, news_center_id: str | int, /, **params: Any) -> List:
         return self._list(_news_items_path(news_center_id), "news_items", query=params)
@@ -62,6 +75,20 @@ class NewsItems(BaseResource):
         return cast(
             dict[str, Any],
             self._delete(_news_item_path(news_center_id, id), marker="message"),
+        )
+
+    def shipping_preview(
+        self,
+        news_center_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        path_value = _shipping_preview_path(news_center_id)
+        body = _shipping_preview_body(attrs, kwargs)
+        return cast(
+            dict[str, Any],
+            self._post(path_value, body, envelope="preview"),
         )
 
 
@@ -114,4 +141,18 @@ class AsyncNewsItems(AsyncBaseResource):
         return cast(
             dict[str, Any],
             await self._delete(_news_item_path(news_center_id, id), marker="message"),
+        )
+
+    async def shipping_preview(
+        self,
+        news_center_id: str | int,
+        attrs: Mapping[str, Any] | None = None,
+        /,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        path_value = _shipping_preview_path(news_center_id)
+        body = _shipping_preview_body(attrs, kwargs)
+        return cast(
+            dict[str, Any],
+            await self._post(path_value, body, envelope="preview"),
         )

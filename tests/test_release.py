@@ -144,13 +144,13 @@ def make_dist(
 
 def test_release_guard_accepts_current_repository() -> None:
     release = load_release()
-    info = release.check_release(ROOT, "v1.0.0")
+    info = release.check_release(ROOT, "v1.1.0")
 
-    assert info.version == "1.0.0"
-    assert info.date == "2026-12-18"
-    assert info.tag == "v1.0.0"
+    assert info.version == "1.1.0"
+    assert info.date == "2026-12-29"
+    assert info.tag == "v1.1.0"
     assert info.notes
-    assert "## 1.0.0" not in info.notes
+    assert "## 1.1.0" not in info.notes
     assert "### Added" in info.notes
 
 
@@ -265,9 +265,10 @@ def test_release_guard_cli_writes_notes_only_on_success(tmp_path: Path) -> None:
 
 def test_inspect_distributions_accepts_allowlisted_wheel_and_sdist(tmp_path: Path) -> None:
     release = load_release()
+    root = make_release_root(tmp_path)
     dist = make_dist(tmp_path)
 
-    checked = release.inspect_distributions(dist, ROOT)
+    checked = release.inspect_distributions(dist, root)
 
     assert {Path(path).name for path in checked} == {
         "gist_sdk-1.0.0-py3-none-any.whl",
@@ -291,6 +292,7 @@ def test_inspect_distributions_rejects_unexpected_entries(
     tmp_path: Path, unexpected_name: str, builder: str
 ) -> None:
     release = load_release()
+    root = make_release_root(tmp_path)
     if builder == "wheel":
         wheel = wheel_entries()
         wheel[unexpected_name] = "unexpected\n"
@@ -301,32 +303,34 @@ def test_inspect_distributions_rejects_unexpected_entries(
         dist = make_dist(tmp_path, sdist=sdist)
 
     with pytest.raises(release.ReleaseError):
-        release.inspect_distributions(dist, ROOT)
+        release.inspect_distributions(dist, root)
 
 
 def test_inspect_distributions_requires_py_typed_and_only_httpx_dependency(tmp_path: Path) -> None:
     release = load_release()
+    root = make_release_root(tmp_path)
 
     missing_py_typed = wheel_entries()
     del missing_py_typed["gist_api/py.typed"]
     with pytest.raises(release.ReleaseError, match="py\\.typed"):
-        release.inspect_distributions(make_dist(tmp_path / "missing", wheel=missing_py_typed), ROOT)
+        release.inspect_distributions(make_dist(tmp_path / "missing", wheel=missing_py_typed), root)
 
     extra_dependency = sdist_entries()
     extra_dependency["gist_sdk-1.0.0/PKG-INFO"] = metadata("1.0.0", ["httpx>=0.27", "requests>=2"])
     with pytest.raises(release.ReleaseError, match="httpx"):
-        release.inspect_distributions(make_dist(tmp_path / "extra", sdist=extra_dependency), ROOT)
+        release.inspect_distributions(make_dist(tmp_path / "extra", sdist=extra_dependency), root)
 
 
 def test_inspect_distributions_cli_fails_on_invalid_archive(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     release = load_release()
+    root = make_release_root(tmp_path)
     wheel = wheel_entries()
     wheel["tests/test_smoke.py"] = "unexpected\n"
     dist = make_dist(tmp_path, wheel=wheel)
 
-    code = release.main(["inspect-dist", str(dist), "--root", str(ROOT)])
+    code = release.main(["inspect-dist", str(dist), "--root", str(root)])
     captured = capsys.readouterr()
 
     assert code == 1
@@ -337,7 +341,7 @@ def test_pyproject_distribution_metadata_and_allowlists() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
     assert 'name = "gist-sdk"' in text
-    assert 'version = "1.0.0"' in text
+    assert 'version = "1.1.0"' in text
     assert 'readme = "README.md"' in text
     assert 'requires-python = ">=3.10"' in text
     assert 'license = "MIT"' in text

@@ -9,7 +9,25 @@ import httpx
 import pytest
 import respx
 
-from gist_api import AsyncList, List, ServerError
+from gist_api import (
+    ApiError,
+    AsyncList,
+    ConnectionError,
+    List,
+    PermissionError,
+    ServerError,
+    UnprocessableEntityError,
+)
+
+CONVERTED_TICKET = {
+    "id": 7,
+    "number": 42,
+    "kind": "customer",
+    "title": "Charged twice",
+    "conversation_id": 42,
+    "team_assigned_id": None,
+    "teammate_assigned_id": None,
+}
 
 
 @pytest.fixture
@@ -958,3 +976,200 @@ def test_conversations_untag_preserves_from_underscore_key(
 
     assert _json_body(route) == {"from": "literal", "from_": "keyword"}
     assert len(route.calls) == 1
+
+
+@pytest.mark.case("RES-343")
+@pytest.mark.operation("conversations.convert_to_ticket")
+def test_conversations_convert_to_ticket_posts_attributes_and_unwraps_201_ticket(
+    run: Callable[[Any], Any],
+    conversations: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/conversations/42/convert"
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(201, json={"ticket": CONVERTED_TICKET})
+    )
+
+    result = run(
+        conversations.convert_to_ticket(
+            42,
+            ticket_type_id=9,
+            title="Charged twice",
+            skip_notifications=False,
+            teammate_id=5,
+        )
+    )
+
+    assert result == CONVERTED_TICKET
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.method == "POST"
+    assert str(request.url) == url
+    assert request.headers["authorization"] == "Bearer tok"
+    assert request.headers["content-type"] == "application/json"
+    assert request.content == (
+        b'{"ticket_type_id":9,"title":"Charged twice","skip_notifications":false,"teammate_id":5}'
+    )
+
+
+@pytest.mark.case("RES-344")
+@pytest.mark.operation("conversations.convert_to_ticket")
+def test_conversations_convert_to_ticket_keeps_existing_ticket_in_duplicate_409_without_replay(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    url = "https://api.getgist.com/conversations/42/convert"
+    client = make_client(access_token="tok", max_retries=2)
+    route = respx_mock.post(url).mock(
+        side_effect=[
+            httpx.Response(201, json={"ticket": CONVERTED_TICKET}),
+            httpx.Response(409, json={"ticket": CONVERTED_TICKET}),
+        ]
+    )
+
+    first = run(client.conversations.convert_to_ticket(42, ticket_type_id=9))
+    assert first == CONVERTED_TICKET
+
+    with pytest.raises(ApiError) as exc_info:
+        run(client.conversations.convert_to_ticket(42, ticket_type_id=9))
+
+    error = exc_info.value
+    assert type(error) is ApiError
+    assert error.status == 409
+    assert error.message == "HTTP 409"
+    assert json.loads(error.body) == {"ticket": CONVERTED_TICKET}
+    assert len(route.calls) == 2
+    requests = [call.request for call in route.calls]
+    assert all(request.method == "POST" and str(request.url) == url for request in requests)
+    assert all(request.headers["authorization"] == "Bearer tok" for request in requests)
+    assert all(request.headers["content-type"] == "application/json" for request in requests)
+    assert all(request.content == b'{"ticket_type_id":9}' for request in requests)
+
+
+@pytest.mark.operation("conversations.convert_to_ticket")
+def test_conversations_convert_to_ticket_validates_id_and_maps_attributes(
+    run: Callable[[Any], Any],
+    conversations: Any,
+    respx_mock: respx.MockRouter,
+) -> None:
+    for value in (None, "", "   "):
+        with pytest.raises(ValueError, match="^conversation_id is required$"):
+            run(conversations.convert_to_ticket(value, ticket_type_id=9))
+    for value in (".", ".."):
+        with pytest.raises(ValueError, match="^conversation_id is invalid$"):
+            run(conversations.convert_to_ticket(value, ticket_type_id=9))
+    with pytest.raises(TypeError, match="^conversation_id must be a string or integer$"):
+        run(conversations.convert_to_ticket(True, ticket_type_id=9))
+    with pytest.raises(TypeError, match="^attributes must be a mapping$"):
+        run(conversations.convert_to_ticket(42, "bad"))  # type: ignore[arg-type]
+
+    assert len(respx_mock.calls) == 0
+
+    url = "https://api.getgist.com/conversations/42/convert"
+    route = respx_mock.post(url).mock(
+        return_value=httpx.Response(201, json={"ticket": CONVERTED_TICKET})
+    )
+    attrs = {"ticket_type_id": 9, "from": {"type": "contact"}, "from_": "literal"}
+    snapshot = copy.deepcopy(attrs)
+
+    result = run(
+        conversations.convert_to_ticket(
+            "42",
+            attrs,
+            title="Charged twice",
+            from_={"type": "teammate", "teammate_id": 5},
+        )
+    )
+
+    assert result == CONVERTED_TICKET
+    assert attrs == snapshot
+    assert len(route.calls) == 1
+    request = route.calls[0].request
+    assert request.headers["content-type"] == "application/json"
+    assert request.content == (
+        b'{"ticket_type_id":9,"from":{"type":"teammate","teammate_id":5},'
+        b'"from_":"literal","title":"Charged twice"}'
+    )
+
+
+@pytest.mark.operation("conversations.convert_to_ticket")
+def test_conversations_convert_to_ticket_maps_validation_and_scope_denial(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="sk-gist-read-only")
+    url = "https://api.getgist.com/conversations/42/convert"
+    validation_error = {
+        "code": "not_valid",
+        "field": "ticket_type_id",
+        "value": None,
+        "message": "Ticket type is required",
+    }
+    route = respx_mock.post(url).mock(
+        side_effect=[
+            httpx.Response(422, json={"errors": [validation_error]}),
+            httpx.Response(
+                403,
+                json={
+                    "errors": [
+                        {
+                            "code": "action_forbidden",
+                            "message": "This API key is read only",
+                        }
+                    ]
+                },
+            ),
+        ]
+    )
+
+    with pytest.raises(UnprocessableEntityError) as invalid:
+        run(client.conversations.convert_to_ticket(42, ticket_type_id=9))
+    assert invalid.value.status == 422
+    assert invalid.value.code == "not_valid"
+    assert invalid.value.message == "Ticket type is required"
+    assert invalid.value.errors == [validation_error]
+
+    with pytest.raises(PermissionError) as denied:
+        run(client.conversations.convert_to_ticket(42, ticket_type_id=9))
+    assert denied.value.status == 403
+    assert denied.value.code == "action_forbidden"
+    assert denied.value.message == "This API key is read only"
+
+    assert len(route.calls) == 2
+    requests = [call.request for call in route.calls]
+    assert all(
+        request.headers["authorization"] == "Bearer sk-gist-read-only" for request in requests
+    )
+    assert all(request.headers["content-type"] == "application/json" for request in requests)
+    assert all(request.content == b'{"ticket_type_id":9}' for request in requests)
+
+
+@pytest.mark.operation("conversations.convert_to_ticket")
+def test_conversations_convert_to_ticket_never_retries_lost_response_or_503(
+    run: Callable[[Any], Any],
+    make_client: Callable[..., Any],
+    respx_mock: respx.MockRouter,
+) -> None:
+    client = make_client(access_token="tok", max_retries=2)
+    timeout = httpx.ReadTimeout("timed out")
+    lost_route = respx_mock.post("https://api.getgist.com/conversations/43/convert").mock(
+        side_effect=timeout
+    )
+    unavailable_route = respx_mock.post("https://api.getgist.com/conversations/44/convert").mock(
+        return_value=httpx.Response(503, json={"status": "error", "errors": "Unavailable"})
+    )
+
+    with pytest.raises(ConnectionError) as lost:
+        run(client.conversations.convert_to_ticket(43, ticket_type_id=9))
+    assert lost.value.cause is timeout
+    assert len(lost_route.calls) == 1
+    assert lost_route.calls[0].request.content == b'{"ticket_type_id":9}'
+
+    with pytest.raises(ServerError) as unavailable:
+        run(client.conversations.convert_to_ticket(44, ticket_type_id=9))
+    assert unavailable.value.status == 503
+    assert unavailable.value.message == "Unavailable"
+    assert len(unavailable_route.calls) == 1
+    assert unavailable_route.calls[0].request.content == b'{"ticket_type_id":9}'
